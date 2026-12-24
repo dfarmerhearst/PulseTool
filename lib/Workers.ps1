@@ -64,6 +64,44 @@ $operationScript = {
     Invoke-LocalOperation -Action $Action -Row $Row -Confirmed
 }
 
+$traceScript = {
+    param ([string] $Destination)
+
+    ## The caller accepts one DNS name or IP. Keep the executable fixed and
+    ## avoid a shell so the destination remains a single argument.
+    $address = $null
+    $label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+    if (![Net.IPAddress]::TryParse($Destination, [ref] $address) -and
+        ($Destination.Length -gt 253 -or $Destination -notmatch "^$label(?:\.$label)*\.?$")) {
+        throw 'Enter one DNS name or IP address.'
+    }
+
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = Join-Path $env:SystemRoot 'System32\tracert.exe'
+    $start.Arguments = "-d -h 12 -w 800 $Destination"
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    try {
+        if (!$process.Start()) { throw 'Windows could not start tracert.exe.' }
+        $outputTask = $process.StandardOutput.ReadToEndAsync()
+        $errorTask = $process.StandardError.ReadToEndAsync()
+        if (!$process.WaitForExit(15000)) {
+            $process.Kill()
+            throw 'Trace route stopped after 15 seconds. Try again or use a different destination.'
+        }
+        $process.WaitForExit()
+        $output = $outputTask.GetAwaiter().GetResult()
+        $errorOutput = $errorTask.GetAwaiter().GetResult()
+        if (!$output.Trim() -and $errorOutput.Trim()) { return $errorOutput.Trim() }
+        return $output.Trim()
+    }
+    finally { $process.Dispose() }
+}
+
 function Start-Work {
     param ($Kind, [scriptblock] $Code, [object[]] $Arguments, $View)
 
@@ -191,6 +229,10 @@ function Receive-Work {
                 ## result and let the next request run in this worker.
                 if (!$stale) { Show-Table -Rows ([object[]] $results) }
             }
+            'Trace' {
+                if (!$stale) { Complete-TraceRoute ($results -join "`r`n") }
+                else { $state.Connectivity.TraceBusy = $false }
+            }
             'Operation' {
                 Show-Notice ($results -join ' ')
                 if ($state.View -eq $pending.View) { Request-Table }
@@ -217,18 +259,22 @@ function Receive-Work {
                 $ui.EmptyTable.Visibility = 'Visible'
             }
         }
+        elseif ($Kind -eq 'Trace') {
+            Complete-TraceRoute "Trace route failed. $message"
+        }
         elseif ($Kind -eq 'Archive') { $state.ArchiveLabel.Text = "History unavailable. $message" }
         else { Show-Notice "The request failed. $message" }
     }
     finally {
         if ($Kind -eq 'Operation') { $ui.RowActions.IsEnabled = $true }
+        if ($Kind -eq 'Trace') { $state.Connectivity.TraceBusy = $false }
     }
 }
 
 function Update-Console {
     ## Called by the WPF timer. EndInvoke is only called after IsCompleted
     ## becomes true, so opening a slow page never blocks mouse clicks.
-    foreach ($kind in 'Sample', 'Table', 'Operation', 'Watch', 'Archive') { Receive-Work $kind }
+    foreach ($kind in 'Sample', 'Table', 'Operation', 'Watch', 'Archive', 'Trace') { Receive-Work $kind }
 
     ## A stopwatch keeps ticking forward even if the user sets the clock back.
     $now = $state.Clock.ElapsedMilliseconds

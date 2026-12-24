@@ -387,12 +387,13 @@ function Initialize-Connectivity {
         Redraw       = $true
         Started      = $false
         Mode         = 'Idle'
+        TraceBusy    = $false
     }
     $state.Connectivity = $page
 
     $names = @('AppHistory', 'AppRates', 'Access', 'AccessDot', 'Timeline', 'TimelineHint',
                'Adapter', 'Down', 'Up', 'SampleTime', 'Previous', 'Next', 'Position', 'Bandwidth',
-               'Monitor', 'Resolve', 'Target', 'Hint', 'Diagnostic', 'Latency', 'EmptyLatency')
+               'Monitor', 'Resolve', 'Trace', 'Neighbors', 'Target', 'Hint', 'Diagnostic', 'Latency', 'EmptyLatency')
     foreach ($key in $names) { $page[$key] = $layout.FindName($key) }
 
     ## Each of the 120 slots represents one five-second observation.
@@ -420,6 +421,8 @@ function Initialize-Connectivity {
         if ($state.Connectivity.Mode -eq 'Idle') { Start-ConnectionTest 'Ping' }
         else { Stop-ConnectionTest 'Stopped. No further requests will be sent.' }
     })
+    $page.Trace.Add_Click({ Start-TraceRoute })
+    $page.Neighbors.Add_Click({ Show-LocalNeighbors })
 }
 
 function Step-Adapter {
@@ -555,6 +558,57 @@ function Set-DiagnosticText {
     param ($Message)
     $state.Connectivity.Diagnostic.Text = $Message
     $state.Connectivity.Diagnostic.ToolTip = $Message
+}
+
+function Show-LocalNeighbors {
+    ## Read the cache Windows already maintains. This does not send traffic,
+    ## enumerate an address range, or query the computers listed here.
+    try {
+        $rows = @(Get-NetNeighbor -ErrorAction Stop |
+            Where-Object { $_.LinkLayerAddress -and $_.State -notin 'Incomplete', 'Unreachable' } |
+            Sort-Object InterfaceAlias, IPAddress)
+        if (!$rows.Count) {
+            Set-DiagnosticText 'Windows has no usable local neighbor-cache entries right now.'
+            return
+        }
+        $limit = 30
+        $lines = @('Windows local neighbor cache  /  IP address  /  hardware address  /  state')
+        foreach ($row in ($rows | Select-Object -First $limit)) {
+            $lines += ('{0}  /  {1}  /  {2}  /  {3}' -f $row.InterfaceAlias, $row.IPAddress, $row.LinkLayerAddress, $row.State)
+        }
+        if ($rows.Count -gt $limit) { $lines += "Showing $limit of $($rows.Count) cached entries." }
+        Set-DiagnosticText ($lines -join "`r`n")
+    }
+    catch {
+        Set-DiagnosticText 'Windows could not read the local neighbor cache. Check this PC''s network permissions and try again.'
+    }
+}
+
+function Start-TraceRoute {
+    $page = $state.Connectivity
+    if ($page.TraceBusy -or $state.View -ne 'Connectivity' -or $state.Paused) { return }
+    try {
+        $destination = Get-ConnectionTarget $page.Target.Text
+        if ($SelfTest) { throw 'Network requests are off in self-test mode.' }
+        $page.TraceBusy = $true
+        $page.Trace.IsEnabled = $false
+        Set-DiagnosticText "Tracing one route to $($destination.Name) (up to 12 hops)..."
+        Start-Work 'Trace' $traceScript @($destination.Name) 'Connectivity'
+    }
+    catch {
+        $page.TraceBusy = $false
+        Set-DiagnosticText $_.Exception.GetBaseException().Message
+    }
+}
+
+function Complete-TraceRoute {
+    param ([string] $Output)
+
+    $page = $state.Connectivity
+    $page.TraceBusy = $false
+    $page.Trace.IsEnabled = !$state.Paused
+    if ($Output) { Set-DiagnosticText $Output }
+    else { Set-DiagnosticText 'Trace route returned no output. The destination or network may block traceroute.' }
 }
 
 function Stop-ConnectionTest {
@@ -696,7 +750,9 @@ function Update-Connectivity {
     }
     if ($state.View -ne 'Connectivity') { return }
 
-    $page.Monitor.IsEnabled = $page.Resolve.IsEnabled = !$state.Paused
+    $page.Monitor.IsEnabled = $page.Resolve.IsEnabled = !$state.Paused -and !$page.TraceBusy
+    $page.Trace.IsEnabled = !$state.Paused -and !$page.TraceBusy -and $page.Mode -eq 'Idle'
+    $page.Neighbors.IsEnabled = !$state.Paused
     if ($page.Mode -ne 'Idle') { $page.Resolve.IsEnabled = $false }
     $timestamp = if ($state.History.Count) { $state.History[-1].Timestamp }
     if ($page.Redraw -or $page.LastReading -ne $timestamp) { Show-AdapterHistory }
