@@ -1,0 +1,155 @@
+<ScrollViewer xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+              HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <ScrollViewer.Resources>
+        <!-- ## An ordinary WPF ComboBox still supports arrow keys and typing
+             to find an item. This template gives its menu the Pulse colors. -->
+        <Style TargetType="ComboBox">
+            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="Foreground" Value="#DFE9F7"/>
+            <Setter Property="MaxDropDownHeight" Value="260"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton x:Name="OpenList" Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Face" Background="#182537" CornerRadius="7" BorderBrush="#2C4057" BorderThickness="1">
+                                            <TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="11" Foreground="#AFC1D6"
+                                                       HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,11,0"/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Face" Property="Background" Value="#25364C"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <TextBlock Text="{TemplateBinding Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       IsHitTestVisible="False" Margin="11,0,32,0"/>
+                            <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True"
+                                   Focusable="False" IsOpen="{TemplateBinding IsDropDownOpen}">
+                                <Border Background="#172332" BorderBrush="#354864" BorderThickness="1" CornerRadius="6"
+                                        Width="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
+                                        MaxHeight="{TemplateBinding MaxDropDownHeight}" Padding="4">
+                                    <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto">
+                                        <ItemsPresenter/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.65"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="#DCE9F7"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="5">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter Property="Background" Value="#235052"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </ScrollViewer.Resources>
+    <StackPanel Margin="0,0,6,0">
+        <!-- ## Recording is always an explicit action. The selection boxes
+             below the recorder review finished runs without changing them. -->
+        <Border Style="{DynamicResource Card}" Padding="16,13">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="1.15*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Session name" Style="{DynamicResource Caption}" Margin="0,0,0,7"/>
+                <TextBlock Grid.Column="1" Text="Track an app (optional)" Style="{DynamicResource Caption}" Margin="0,0,0,7"/>
+                <Border Grid.Row="1" Margin="0,0,10,0" Background="#0F1724" BorderBrush="#30435B" BorderThickness="1" CornerRadius="7" Padding="9,6">
+                    <TextBox x:Name="Title" MaxLength="64" VerticalContentAlignment="Center" Background="Transparent"
+                             Foreground="#E2EAF6" BorderThickness="0" CaretBrush="White" ToolTip="Leave blank for a timestamped session"/>
+                </Border>
+                <ComboBox x:Name="Target" Grid.Row="1" Grid.Column="1" Margin="0,0,10,0" DisplayMemberPath="Label"
+                          ToolTip="Open this list after launching the game. Pulse follows one process ID and start time."/>
+                <Button x:Name="Mark" Grid.Row="1" Grid.Column="2" Content="Mark" IsEnabled="False" Margin="0,0,9,0"
+                        ToolTip="Flag the next reading so you can jump back to this moment"/>
+                <Button x:Name="Record" Grid.Row="1" Grid.Column="3" Content="Start recording" Background="#18463F"
+                        Foreground="#88F2CF" BorderBrush="#226958" FontWeight="SemiBold" MinWidth="140"/>
+                <TextBlock x:Name="RecorderState" Grid.Row="2" Grid.ColumnSpan="4" Margin="0,9,0,0"
+                           Style="{DynamicResource Caption}" Text="Save readings locally while you play. Pausing monitoring pauses sampling."/>
+            </Grid>
+        </Border>
+        <Grid Margin="0,14,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <ComboBox x:Name="Review" DisplayMemberPath="Label" Margin="0,0,10,0" ToolTip="Live readings or a saved recording"/>
+            <ComboBox x:Name="Baseline" DisplayMemberPath="Label" Grid.Column="1" Margin="0,0,10,0"
+                      ToolTip="Compare averages against a saved session or a different power plan"/>
+            <Button x:Name="ExportRun" Grid.Column="2" Content="Export CSV" IsEnabled="False" ToolTip="Copy all readings from the selected recording"/>
+        </Grid>
+
+        <Border Style="{DynamicResource Card}" Padding="17,15">
+            <StackPanel>
+                <UniformGrid x:Name="Readouts" Columns="5" Rows="1"/>
+                <Border Height="1" Background="{DynamicResource Line}" Margin="0,13"/>
+                <DockPanel>
+                    <ComboBox x:Name="Trace" DockPanel.Dock="Right" Width="158" MinHeight="31"/>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="TraceTitle" Text="System load" Style="{DynamicResource Heading}"/>
+                        <StackPanel Orientation="Horizontal" x:Name="Legend" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+                <Canvas x:Name="Timeline" Height="172" ClipToBounds="True" Background="Transparent" Margin="0,8,0,6"/>
+                <DockPanel x:Name="SeekRow" Visibility="Collapsed" Margin="0,2,0,7">
+                    <Button x:Name="NextMark" DockPanel.Dock="Right" Style="{DynamicResource Link}" Content="Next mark"/>
+                    <TextBlock x:Name="CursorTime" DockPanel.Dock="Left" Style="{DynamicResource Caption}" Margin="0,0,12,0"/>
+                    <Slider x:Name="Seek" IsSnapToTickEnabled="True" TickFrequency="1" Minimum="0" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock x:Name="TraceHint" Style="{DynamicResource Caption}"
+                           Text="Hover to inspect load changes. Sampling can miss brief stalls and does not measure FPS."/>
+            </StackPanel>
+        </Border>
+
+        <Border Style="{DynamicResource Card}" Margin="0,14,0,0" Padding="17,14">
+            <StackPanel>
+                <DockPanel>
+                    <TextBlock x:Name="Count" DockPanel.Dock="Right" Style="{DynamicResource Caption}"/>
+                    <TextBlock x:Name="ReportName" Style="{DynamicResource Heading}" TextTrimming="CharacterEllipsis" Text="Live summary"/>
+                </DockPanel>
+                <TextBlock x:Name="Plans" Style="{DynamicResource Caption}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                <Border Background="#18293B" Padding="12,10" CornerRadius="7" Margin="0,12,0,10">
+                    <TextBlock x:Name="Clues" TextWrapping="Wrap" Foreground="#BDD2E9" FontSize="13" LineHeight="19"
+                               Text="Collecting readings for the first comparison."/>
+                </Border>
+                <Grid x:Name="Report"/>
+                <TextBlock Style="{DynamicResource Caption}" TextWrapping="Wrap" Margin="0,9,0,0"
+                           Text="Delta is this average minus the comparison average. Match scenes and graphics settings before comparing power plans. Power readings cover the GPU only."/>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</ScrollViewer>

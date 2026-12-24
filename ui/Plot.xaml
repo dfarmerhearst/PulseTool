@@ -1,0 +1,9 @@
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{DynamicResource Card}" Margin="7">
+    <DockPanel>
+        <TextBlock x:Name="Title" Style="{DynamicResource Heading}" DockPanel.Dock="Top"/>
+        <StackPanel x:Name="Legend" Orientation="Horizontal" Margin="0,12,0,10" DockPanel.Dock="Top"/>
+        <Canvas x:Name="Chart" Background="Transparent" ClipToBounds="True"/>
+    </DockPanel>
+</Border>

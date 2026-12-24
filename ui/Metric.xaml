@@ -1,0 +1,32 @@
+<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{DynamicResource Card}" Margin="7,0" Padding="16,15">
+    <!-- ## The same small template is loaded four times. The circle and
+         its value use the same percentage so a missing reading stays empty. -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DockPanel>
+            <Viewbox x:Name="Gauge" Width="64" Height="64" DockPanel.Dock="Right">
+                <Grid Width="74" Height="74">
+                    <Ellipse Width="64" Height="64" Stroke="#253247" StrokeThickness="7"/>
+                    <Ellipse x:Name="Arc" Width="64" Height="64" StrokeThickness="7" StrokeDashCap="Round"
+                             RenderTransformOrigin="0.5,0.5" Visibility="Hidden">
+                        <Ellipse.RenderTransform>
+                            <RotateTransform Angle="-90"/>
+                        </Ellipse.RenderTransform>
+                    </Ellipse>
+                    <Path x:Name="Symbol" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round" Width="24" Height="24"/>
+                </Grid>
+            </Viewbox>
+            <StackPanel>
+                <TextBlock x:Name="Label" Foreground="#B7C6DA" FontSize="14" FontWeight="SemiBold"/>
+                <TextBlock x:Name="Value" FontSize="30" FontWeight="SemiBold" Text="&#x2014;" Margin="0,3,0,0"/>
+            </StackPanel>
+        </DockPanel>
+        <TextBlock x:Name="Subtitle" Grid.Row="1" Margin="0,10,0,0" Style="{DynamicResource Caption}" Text="Reading counters..."/>
+    </Grid>
+</Border>
