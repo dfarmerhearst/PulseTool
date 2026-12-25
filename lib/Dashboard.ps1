@@ -4,7 +4,7 @@
 function Import-Layout {
     param (
         [Parameter(Mandatory)]
-        [ValidateSet('Shell', 'Metric', 'Plot', 'Gaming', 'Learn', 'Maintenance', 'Connectivity', 'Support')]
+        [ValidateSet('Shell', 'Metric', 'Plot', 'Gaming', 'Learn', 'Maintenance', 'Connectivity', 'Support', 'Comparison', 'ExpectedApps')]
         [string] $Name
     )
 

@@ -10,6 +10,8 @@
     <Border Style="{DynamicResource Card}" Margin="0,0,0,12" Padding="16,11">
         <DockPanel>
             <DockPanel DockPanel.Dock="Top">
+                <Button x:Name="EventTimeline" DockPanel.Dock="Right" Style="{DynamicResource Link}"
+                        Content="Connection timeline" Margin="8,0,0,0" ToolTip="View observed connection changes and checks during this Pulse session"/>
                 <Button x:Name="AppHistory" DockPanel.Dock="Right" Style="{DynamicResource Link}"
                         Content="Data usage  &#x2197;" ToolTip="Open Windows data usage by app"/>
                 <Button x:Name="AppRates" DockPanel.Dock="Right" Style="{DynamicResource Link}"

@@ -13,7 +13,7 @@
     $reading = [pscustomobject] @{
         CpuPercent = 15; MemoryPercent = 30; SystemDrivePercent = 80; GpuTemp = 50
         SystemDriveTotalGB = 100; SystemDriveUsedGB = 80
-        WatchDrive = ''; WatchDriveFreeGB = $null; WatchDriveFreePercent = $null
+        WatchDrive = ''; WatchDriveFreeGB = $null; WatchDriveFreePercent = $null; UptimeSeconds = 90061
     }
     $settings = @{ CpuLimit = 90; MemoryLimit = 90; DiskFree = 10; GpuLimit = 90; Service = 'SampleService' }
     $script:restart = 'Pending'
@@ -26,6 +26,8 @@
         }
     }
     if (($rows | Where-Object { $_.Check -eq 'System drive' }).Status -ne 'OK') { throw 'Disk threshold failed.' }
+    if (($rows | Where-Object { $_.Check -eq 'Uptime' }).Finding -ne '1d 1h 1m') { throw 'Uptime formatting failed.' }
+    if (($rows | Where-Object { $_.Check -eq 'Windows servicing' }).'Next step' -notmatch 'Save your work') { throw 'Restart guidance should remind users to save work.' }
 
     $reading.SystemDrivePercent = 95
     $script:restart = 'Unavailable'

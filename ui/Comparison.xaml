@@ -1,0 +1,25 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pulse | Compare snapshots" WindowStartupLocation="CenterOwner"
+        Background="#0D1420" Foreground="#EEF4FF" Width="820" Height="620"
+        MinHeight="480" MinWidth="620" ShowInTaskbar="False" FontFamily="Segoe UI" FontSize="14">
+    <Grid Margin="22,18">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <TextBlock Text="Compare snapshots" FontSize="24" FontWeight="SemiBold"/>
+        <TextBlock Grid.Row="1" Margin="0,6,0,10" TextWrapping="Wrap" Foreground="#B3C5DB"
+                   Text="Save a baseline now, then open it later to compare with the latest readings. Baselines contain the computer name, disk and memory readings, network status, and watched service names and states."/>
+        <WrapPanel Grid.Row="2" Margin="0,0,0,10">
+            <Button x:Name="SaveBaseline" Content="Save baseline..." Padding="12,6" Margin="0,0,8,4"/>
+            <Button x:Name="OpenBaseline" Content="Open baseline..." Padding="12,6" Margin="0,0,8,4"/>
+            <Button x:Name="Refresh" Content="Compare with latest" Padding="12,6" Margin="0,0,8,4" IsEnabled="False"/>
+        </WrapPanel>
+        <TextBox x:Name="Results" Grid.Row="3" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto" Background="#101B2B" Foreground="#D8E6F7" BorderBrush="#293850" Padding="10"
+                 Text="Save a baseline or open one you saved previously."/>
+        <DockPanel Grid.Row="4" Margin="0,12,0,0">
+            <Button x:Name="Close" DockPanel.Dock="Right" Content="Close" Width="88" IsCancel="True"/>
+            <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#9BB0C9"
+                       Text="Files stay where you choose to save them."/>
+        </DockPanel>
+    </Grid>
+</Window>

@@ -65,6 +65,7 @@ function Invoke-PulseSelfTest {
     }
     Invoke-TestClick $ui.Pause
     if (!$state.Paused) { throw 'Pause did not work.' }
+    if (!@($state.Connectivity.Events | Where-Object { $_.Message -match 'Monitoring paused' }).Count) { throw 'Connection timeline did not record the monitoring pause.' }
     $sample = $state.History[-1]
     foreach ($key in 'CpuPercent', 'MemoryPercent', 'GpuPercent', 'SystemDrivePercent') {
         if ($null -eq $sample.$key) { Write-Output "$key unavailable"; continue }
@@ -150,6 +151,8 @@ function Invoke-PulseSelfTest {
         if ($pages[$key].Count -lt 3) { continue }
         Show-Page $key
         Wait-ForResult 'Table'
+        if ($key -eq 'Software' -and $ui.ExpectedApps.Visibility -ne 'Visible') { throw 'Expected apps control is missing.' }
+        if ($key -ne 'Software' -and $ui.ExpectedApps.Visibility -ne 'Collapsed') { throw 'Expected apps control appeared on the wrong page.' }
         if ($ui.RowCount.Text -eq 'Unavailable') {
             Write-Output "$key unavailable - $($ui.EmptyTable.Text)"
             continue

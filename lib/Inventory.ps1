@@ -84,6 +84,41 @@ function Get-GraphicsSensors {
     catch { Write-Verbose 'The optional graphics sensor query was unavailable.' }
 }
 
+## The following snapshot shows screens Windows currently has on the desktop
+## and present audio endpoints; it never changes the default device or volume.
+function Get-DesktopScreens {
+    Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+    [Windows.Forms.Screen]::AllScreens
+}
+
+function Get-DisplayAudioRows {
+    try {
+        $screens = @(Get-DesktopScreens)
+        if (!$screens.Count) { throw 'No desktop screens returned.' }
+        foreach ($screen in $screens) {
+            $label = if ($screen.Primary) { 'Primary desktop display' } else { 'Desktop display' }
+            $bounds = $screen.Bounds
+            $detail = '{0} x {1} desktop pixels / {2}-bit color / position {3}, {4}' -f
+                $bounds.Width, $bounds.Height, $screen.BitsPerPixel, $bounds.X, $bounds.Y
+            New-HardwareRow 'Display' $label $detail 'Active'
+        }
+    }
+    catch { New-HardwareRow 'Display' 'Desktop displays' 'Windows could not enumerate current desktop displays.' 'Unavailable' }
+
+    try {
+        $endpoints = @(Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction Stop)
+        if (!$endpoints.Count) {
+            New-HardwareRow 'Audio' 'Audio endpoints' 'Windows returned no present audio endpoints.' 'None reported'
+        }
+        foreach ($endpoint in $endpoints) {
+            $name = if ($endpoint.FriendlyName) { $endpoint.FriendlyName } else { 'Unnamed endpoint' }
+            $status = if ($endpoint.Status) { [string] $endpoint.Status } else { 'Unknown' }
+            New-HardwareRow 'Audio' $name 'Present Windows audio endpoint; default device and volume are not reported.' $status
+        }
+    }
+    catch { New-HardwareRow 'Audio' 'Audio endpoints' 'Windows could not enumerate present audio endpoints.' 'Unavailable' }
+}
+
 function Get-InventoryHardware {
     ## CIM is the Windows interface for reading system and device information.
     ## Each class describes a type of component. A laptop may have several
@@ -95,6 +130,7 @@ function Get-InventoryHardware {
         New-HardwareRow 'Windows' $edition $build 'Installed'
     }
     Get-GraphicsSensors
+    Get-DisplayAudioRows
     try {
         $pc = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
     }
@@ -494,9 +530,89 @@ function Get-InventoryStartup {
     }
 }
 
+## Read the local Windows Update history. QueryHistory does not search for
+## updates or contact an update server; its retention is managed by Windows.
+function Get-LocalUpdateHistory {
+    $session = $null
+    $searcher = $null
+    try {
+        $session = New-Object -ComObject Microsoft.Update.Session -ErrorAction Stop
+        $searcher = $session.CreateUpdateSearcher()
+        $count = [math]::Min(100, [int] $searcher.GetTotalHistoryCount())
+        if (!$count) { return }
+        $results = @{ 0 = 'Not started'; 1 = 'In progress'; 2 = 'Succeeded'; 3 = 'Succeeded with errors'; 4 = 'Failed'; 5 = 'Aborted' }
+        $operations = @{ 1 = 'Install'; 2 = 'Uninstall' }
+        foreach ($entry in $searcher.QueryHistory(0, $count)) {
+            $result = $results[[int] $entry.ResultCode]
+            $operation = $operations[[int] $entry.Operation]
+            if (!$result) { $result = 'Unknown result' }
+            if (!$operation) { $operation = 'Unknown operation' }
+            [pscustomobject] @{
+                Update = [string] $entry.Title
+                Description = "$operation / $result (local history; newest 100)"
+                Installed = if ($entry.Date -is [datetime]) { $entry.Date.ToString('yyyy-MM-dd HH:mm') } else { '' }
+                Source = 'Windows Update history'
+            }
+        }
+    }
+    finally {
+        if ($searcher -and [Runtime.InteropServices.Marshal]::IsComObject($searcher)) { [void] [Runtime.InteropServices.Marshal]::ReleaseComObject($searcher) }
+        if ($session -and [Runtime.InteropServices.Marshal]::IsComObject($session)) { [void] [Runtime.InteropServices.Marshal]::ReleaseComObject($session) }
+    }
+}
+
+## Ask Windows Update Agent to search only locally cached metadata. This is
+## not an online update scan, and the cache can be stale or incomplete.
+function Get-CachedPendingUpdates {
+    $session = $null
+    $searcher = $null
+    $result = $null
+    try {
+        $session = New-Object -ComObject Microsoft.Update.Session -ErrorAction Stop
+        $searcher = $session.CreateUpdateSearcher()
+        $searcher.Online = $false
+        $searcher.CanAutomaticallyUpgradeService = $false
+        $result = $searcher.Search('IsInstalled=0 and IsHidden=0')
+        $code = [int] $result.ResultCode
+        if ($code -notin 2, 3 -or $null -eq $result.Updates) { throw 'Cached update results are unavailable.' }
+        $count = [int] $result.Updates.Count
+        if ($count -eq 0 -and $code -ne 2) { throw 'Cached update results are incomplete.' }
+        $titles = @(
+            for ($i = 0; $i -lt [math]::Min(100, $count); $i++) {
+                $title = [string] $result.Updates.Item($i).Title
+                if (!$title) { $title = 'Unnamed update' }
+                $title
+            }
+        )
+        [pscustomobject] @{ Count = $count; Titles = $titles; Partial = ($code -eq 3) }
+    }
+    finally {
+        if ($result -and [Runtime.InteropServices.Marshal]::IsComObject($result)) { [void] [Runtime.InteropServices.Marshal]::ReleaseComObject($result) }
+        if ($searcher -and [Runtime.InteropServices.Marshal]::IsComObject($searcher)) { [void] [Runtime.InteropServices.Marshal]::ReleaseComObject($searcher) }
+        if ($session -and [Runtime.InteropServices.Marshal]::IsComObject($session)) { [void] [Runtime.InteropServices.Marshal]::ReleaseComObject($session) }
+    }
+}
+
 function Get-InventoryUpdates {
-    ## This local list covers reported Windows hotfixes. It does not start a
-    ## search for new updates or contact Microsoft's update servers.
+    ## Cached pending updates are deliberately separate from installation
+    ## history and reboot markers. A cached zero is not a current online scan.
+    try {
+        $pending = Get-CachedPendingUpdates
+        $status = if ($pending.Count -gt 0) { 'Pending' } else { 'None' }
+        $description = if ($pending.Count -gt 0) {
+            "$($pending.Count) uninstalled, non-hidden update(s) in Windows' local cache; possibly optional, stale or incomplete."
+        } else { 'No pending updates in the local cache; data may be stale or incomplete.' }
+        if ($pending.Partial) { $description += ' Windows reported a partial result.' }
+        [pscustomobject] @{ Update = 'Pending updates'; Description = $description; Installed = ''; Source = 'Local update cache'; _PendingOrder = 0; _PendingStatus = $status; _PendingCount = $pending.Count; _PendingPartial = [bool] $pending.Partial }
+        foreach ($title in $pending.Titles) {
+            [pscustomobject] @{ Update = $title; Description = 'Available in cached results; may be optional or not downloaded. Check Windows Update.'; Installed = ''; Source = 'Local update cache'; _PendingOrder = 1; _PendingStatus = 'PendingItem'; _PendingCount = $null }
+        }
+    }
+    catch {
+        [pscustomobject] @{ Update = 'Pending updates'; Description = 'Local update cache unavailable; check Windows Update for current status.'; Installed = ''; Source = 'Local update cache'; _PendingOrder = 0; _PendingStatus = 'Unavailable'; _PendingCount = $null; _PendingPartial = $null }
+    }
+
+    ## Read reported hotfixes and the bounded local update history.
     try {
         $fixes = Get-CimInstance -ClassName Win32_QuickFixEngineering -ErrorAction Stop
     }
@@ -504,7 +620,7 @@ function Get-InventoryUpdates {
         ## Some systems expose only a subset of KBs as servicing packages.
         ## State 112 marks installed packages. Keep the source visible.
         $path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages'
-        $packages = Get-ChildItem -LiteralPath $path -ErrorAction Stop
+        $packages = @(Get-ChildItem -LiteralPath $path -ErrorAction SilentlyContinue)
         $found = $false
         foreach ($package in $packages) {
             if ($package.PSChildName -notmatch '^Package_for_(KB\d+)~') { continue }
@@ -514,10 +630,12 @@ function Get-InventoryUpdates {
                 Update      = $Matches[1]
                 Description = 'Servicing package (partial list)'
                 Installed   = ''
+                Source      = 'Local servicing'
             }
         }
-        if (-not $found) { throw 'Windows could not read the installed hotfix list.' }
-        return
+        if (-not $found) {
+            [pscustomobject] @{ Update = 'Installed hotfixes'; Description = 'Unavailable from Windows'; Installed = ''; Source = 'Local servicing' }
+        }
     }
     foreach ($fix in $fixes) {
         $date = $fix.InstalledOn
@@ -526,8 +644,15 @@ function Get-InventoryUpdates {
             Update      = $fix.HotFixID
             Description = $fix.Description
             Installed   = $date
+            Source      = 'Installed hotfixes'
         }
     }
+    try {
+        $history = @(Get-LocalUpdateHistory)
+        if ($history.Count) { $history }
+        else { [pscustomobject] @{ Update = 'Update history'; Description = 'No local history reported'; Installed = ''; Source = 'Windows Update history' } }
+    }
+    catch { [pscustomobject] @{ Update = 'Update history'; Description = 'Local history unavailable'; Installed = ''; Source = 'Windows Update history' } }
 }
 
 function New-ProtectionRow {
@@ -703,6 +828,33 @@ function Get-InventoryPower {
     }
 }
 
+## Identify how Windows configured the queue. This is not a reachability test.
+function Get-PrinterConnectionType {
+    param ([string] $Name, [string] $Port)
+
+    if ($Name -like '\\*' -or $Port -like '\\*') { return 'Shared network queue' }
+    if ($Port -match '^(IP_|TCPIP|WSD[-_]|(?:\d{1,3}\.){3}\d{1,3})') { return 'Network port' }
+    if ($Port -match '^(USB|LPT|COM)\d') { return 'Local port' }
+    if ($Port -match '^(FILE:|PORTPROMPT:|NUL:)') { return 'File or virtual port' }
+    return 'Unknown'
+}
+
+## Guidance is based on cached Windows queue flags and optional counters.
+## A clear cache is not proof that a physical printer is reachable.
+function Get-PrinterNextStep {
+    param ([string] $Status, $Jobs)
+
+    if ($Status -match '(?i)Offline|NotAvailable') { return 'Windows reports this queue offline; check its connection and open Printers.' }
+    if ($Status -match '(?i)PaperOut|PaperProblem|PaperJam|DoorOpen|NoToner|TonerLow') {
+        return 'Check the printer for a paper, cover or supply message.'
+    }
+    if ($Status -match '(?i)Paused') { return 'The queue is paused; review it in Windows Printers.' }
+    if ($Status -match '(?i)Error|Blocked|UserIntervention') { return 'Windows reports a queue issue; review it in Printers.' }
+    if ($null -ne $Jobs -and $Jobs -gt 0) { return 'Jobs are queued; open the queue in Windows to review them.' }
+    if ($Status -match '(?i)^No flags') { return 'No cached warnings; use Windows Printers to check or print a test page.' }
+    return 'Current printer status is not confirmed; check it in Windows Printers.'
+}
+
 function Get-InventoryPrinters {
     ## Read the local spooler's saved records without opening a connection to
     ## a printer. A cached flag can lag behind the physical printer.
@@ -725,8 +877,10 @@ function Get-InventoryPrinters {
             Default = if ($defaultName) { $name -eq $defaultName } else { $null }
             Status  = $status
             Jobs    = $null
+            Connection = Get-PrinterConnectionType $name ([string] $queue.GetValue('Port'))
             Driver  = $queue.GetValue('Printer Driver')
             Port    = $queue.GetValue('Port')
+            'Next step' = ''
         }
     }
 
@@ -738,10 +892,12 @@ function Get-InventoryPrinters {
             $printers[$name] = [pscustomobject]@{
                 Printer = $name
                 Default = if ($defaultName) { $name -eq $defaultName } else { $null }
-                Status  = 'User connection'
+                Status  = 'Unavailable (user connection)'
                 Jobs    = $null
+                Connection = Get-PrinterConnectionType $name ([string] $devices.GetValue($name))
                 Driver  = ''
                 Port    = $devices.GetValue($name) -replace '^[^,]*,', ''
+                'Next step' = ''
             }
         }
     }
@@ -758,6 +914,7 @@ function Get-InventoryPrinters {
         }
     }
     catch { Write-Verbose 'Local print queue counters are unavailable.' }
+    foreach ($row in $printers.Values) { $row.'Next step' = Get-PrinterNextStep $row.Status $row.Jobs }
     $printers.Values
 }
 
@@ -777,7 +934,7 @@ function Get-InventoryRows {
         'Devices'  { Get-InventoryDevices | Sort-Object Class, Device }
         'Software' { Get-InventorySoftware | Sort-Object Application, Version, Publisher, Scope -Unique }
         'Startup'  { Get-InventoryStartup | Sort-Object Name }
-        'Updates'  { Get-InventoryUpdates | Sort-Object Installed, Update -Descending }
+        'Updates'  { Get-InventoryUpdates | Sort-Object @{ Expression = { if ($null -ne $_._PendingOrder) { $_._PendingOrder } else { 2 } } }, @{ Expression = 'Installed'; Descending = $true }, @{ Expression = 'Update'; Descending = $true } }
         'Security' { Get-InventorySecurity }
         'Events'   { Get-InventoryEvents | Sort-Object Time -Descending }
         'Power'    { Get-InventoryPower }

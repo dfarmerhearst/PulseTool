@@ -26,6 +26,19 @@
     if ($missing -notmatch 'Unavailable' -or $missing -notmatch 'No Pulse reading') { throw 'Missing values were not identified.' }
     $empty = Get-SupportSnapshotText -Sample $sample -Sections @()
     if ($empty -notmatch 'Select at least one section') { throw 'Empty selection was not handled.' }
+    $notesOnly = Get-SupportSnapshotText -Sample $sample -Sections @() -Notes "Printer stopped`r`nStarted this morning"
+    if ($notesOnly -notmatch 'Notes for IT:' -or $notesOnly -notmatch 'Printer stopped' -or
+        $notesOnly -notmatch 'Started this morning' -or $notesOnly -match 'Select at least one') {
+        throw 'Notes-only report was not rendered correctly.'
+    }
+    $noNotes = Get-SupportSnapshotText -Sample $sample -Sections @('System') -Notes '  '
+    if ($noNotes -match 'Notes for IT:') { throw 'Blank notes should not be included.' }
+    if ((Get-SupportSnapshotText -Sample $sample -Sections @('System') -Profile 'Newsroom') -match 'Newsroom') { throw 'Unselected workstation label leaked into the report.' }
+    if ((Get-SupportSnapshotText -Sample $sample -Sections @('Profile') -Profile 'Newsroom') -notmatch 'Workstation label: Newsroom') { throw 'Selected workstation label missing.' }
+    $tooLong = $false
+    try { Get-SupportSnapshotText -Sample $sample -Notes ('x' * 2001) | Out-Null }
+    catch [System.Management.Automation.ParameterBindingException] { $tooLong = $true }
+    if (!$tooLong) { throw 'Notes exceeded the limit.' }
 
     ## Open the real modal offscreen with invented state, then exercise its
     ## checkbox events while WPF's modal dispatcher is running. No save dialog
@@ -34,7 +47,7 @@
     $appRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
     $state = @{
         History = @($sample); Watch = $watch; DataPath = ''
-        Connectivity = @{ Started = $false }
+        Connectivity = @{ Started = $false }; WorkstationProfile = 'Newsroom'
     }
     $SelfTest = $true
     $window = [Windows.Window]::new()
@@ -71,10 +84,18 @@
             if ($preview.Text -notmatch 'Example Windows' -or $preview.Text -match 'PRIVATE-PC') { throw 'Initial preview selection is incorrect.' }
             $dialog.FindName('Identity').IsChecked = $true
             if ($preview.Text -notmatch 'PRIVATE-PC') { throw 'Checking a section did not refresh the preview.' }
-            foreach ($name in 'Identity', 'System', 'Storage', 'Network', 'Performance', 'Events') {
+            $dialog.FindName('Profile').IsChecked = $true
+            if ($preview.Text -notmatch 'Workstation label: Newsroom') { throw 'Workstation label selection did not update the preview.' }
+            foreach ($name in 'Identity', 'Profile', 'System', 'Storage', 'Network', 'Performance', 'Events') {
                 $dialog.FindName($name).IsChecked = $false
             }
             if ($dialog.FindName('Save').IsEnabled -or $preview.Text -notmatch 'Select at least one') { throw 'Empty selection did not disable saving.' }
+            $dialog.FindName('Notes').Text = "Video froze`r`nAt 8 AM"
+            if (!$dialog.FindName('Save').IsEnabled -or $preview.Text -notmatch 'Video froze' -or $preview.Text -notmatch 'At 8 AM') {
+                throw 'Notes did not update the preview or enable saving.'
+            }
+            $dialog.FindName('Notes').Clear()
+            if ($dialog.FindName('Save').IsEnabled -or $preview.Text -match 'Video froze') { throw 'Clearing notes did not update the preview.' }
             $script:supportTestCompleted = $true
         }
         catch { $script:supportTestFailure = $_.Exception.Message }

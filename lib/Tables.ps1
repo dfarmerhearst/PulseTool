@@ -8,6 +8,24 @@ function Show-TableError {
     Show-Notice $Message
 }
 
+## Advice is informational; no cleanup, restart, or security change is run.
+function Get-AlertGuidance {
+    param ([string] $Source, [string] $Status)
+    if ($Status -eq 'Recovered') { return 'This reading returned below the configured threshold. Continue monitoring if the problem returns.' }
+    switch ($Source) {
+        'Storage' { 'Save your work and contact IT, or use Maintenance to review space on the named drive.' }
+        'CPU' { 'Check the Processes page for busy applications and note when the slowdown occurs.' }
+        'Memory' { 'Save your work and review memory use on the Processes page; contact IT if it stays high.' }
+        'GPU temperature' { 'Check ventilation and the Sensors page. Contact IT if temperature remains high.' }
+        'Service watch' { 'Check the named service and contact IT before making a change.' }
+        'Firewall policy' { 'Contact IT to review the active Windows Firewall profile and local policy.' }
+        'Failed sign-ins' { 'Contact IT if the failures are unexpected; failed attempts can also be caused by a mistyped password.' }
+        'Application crashes' { 'Note the application and time, and include them in a support snapshot for IT.' }
+        'Windows updates' { 'Open Windows Update to check the current status and coordinate installation with IT.' }
+        default { 'Review the details and contact IT if the issue continues.' }
+    }
+}
+
 function Get-VisibleColumns {
     param ($Row)
 
@@ -16,10 +34,35 @@ function Get-VisibleColumns {
     }
 }
 
+## The Windows Update page is refreshed on demand. The offline cache can be
+## incomplete, so an empty or unavailable result must not imply compliance.
+function Update-PendingUpdatesBanner {
+    param ([object[]] $Rows)
+    if (!$ui.UpdateWarning -or !$ui.UpdateWarningText) { return }
+    $summary = @($Rows | Where-Object { $_._PendingStatus -in 'Pending', 'None', 'Unavailable' } | Select-Object -First 1)
+    if (!$summary.Count) { $ui.UpdateWarning.Visibility = 'Collapsed'; return }
+    $item = $summary[0]
+    $ui.UpdateWarning.Visibility = 'Visible'
+    switch ($item._PendingStatus) {
+        'Pending' {
+            $count = [int] $item._PendingCount
+            $quantity = if ($item._PendingPartial) { "at least $count" } else { [string] $count }
+            $ui.UpdateWarningText.Text = "Pending updates: Windows' local cache reports $quantity applicable update(s) not installed. Open Windows Update to verify current availability."
+            Set-AlertState 'UpdatesPending' 'Windows updates' $true "Windows' local cache reported $quantity applicable update(s) not installed. Open Windows Update to verify."
+        }
+        'None' {
+            $ui.UpdateWarningText.Text = 'No pending updates returned by the local cache. Open Windows Update for the current status.'
+            Set-AlertState 'UpdatesPending' 'Windows updates' $false 'No applicable uninstalled updates were returned by the latest local cache check.'
+        }
+        default { $ui.UpdateWarningText.Text = 'Pending update status is unavailable. Open Windows Update to check.' }
+    }
+}
+
 function Request-Table {
     ## Clear the selection while refreshing. This prevents an old selection
     ## from being used after the user has already changed pages.
     $state.Rows = @()
+    if ($ui.UpdateWarning) { $ui.UpdateWarning.Visibility = 'Collapsed' }
     $state.FilterAfter = $null
     $state.TableRequest = $state.View
     $ui.Table.ItemsSource = $null
@@ -42,6 +85,7 @@ function Show-Table {
 
     $state.Rows = @($Rows)
     $state.TableTime = Get-Date
+    if ($state.View -eq 'Updates') { Update-PendingUpdatesBanner $state.Rows }
     $ui.Table.Columns.Clear()
     if ($state.Rows.Count) {
         $state.Columns = @(Get-VisibleColumns $state.Rows[0])
@@ -133,6 +177,10 @@ function Show-Selection {
     $first = $state.Columns[0]
     $ui.SelectionTitle.Text = [string] $row.$first
     $lines = foreach ($key in $state.Columns) { "$key    $($row.$key)" }
+    if ($state.View -eq 'Alerts') {
+        $lines += ''
+        $lines += 'Suggested next step    ' + (Get-AlertGuidance $row.Source $row.Status)
+    }
     $ui.SelectionDetails.Text = $lines -join [Environment]::NewLine
     $ui.SelectionDetails.Visibility = 'Visible'
     $ui.SelectionDetails.ScrollToHome()

@@ -4,24 +4,35 @@
         Background="#0D1420" Foreground="#EEF4FF" Width="820" Height="670"
         MinHeight="500" MinWidth="620" ShowInTaskbar="False" FontFamily="Segoe UI" FontSize="14">
     <Grid Margin="22,18">
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <TextBlock Text="Support snapshot" FontSize="24" FontWeight="SemiBold"/>
         <TextBlock Grid.Row="1" Margin="0,6,0,10" TextWrapping="Wrap" Foreground="#B3C5DB"
                    Text="Choose what to include, then review the report before saving. Information reflects the latest available Pulse readings."/>
         <WrapPanel Grid.Row="2" Margin="0,0,0,10">
             <CheckBox x:Name="Identity" Content="Computer name" Foreground="#EEF4FF" Margin="0,0,18,8"/>
+            <CheckBox x:Name="Profile" Content="Workstation label" Foreground="#EEF4FF" Margin="0,0,18,8"/>
             <CheckBox x:Name="System" Content="Windows and uptime" Foreground="#EEF4FF" IsChecked="True" Margin="0,0,18,8"/>
             <CheckBox x:Name="Storage" Content="System drive" Foreground="#EEF4FF" IsChecked="True" Margin="0,0,18,8"/>
             <CheckBox x:Name="Network" Content="Network and adapters" Foreground="#EEF4FF" Margin="0,0,18,8"/>
             <CheckBox x:Name="Performance" Content="Performance" Foreground="#EEF4FF" IsChecked="True" Margin="0,0,18,8"/>
             <CheckBox x:Name="Events" Content="Recent error counts" Foreground="#EEF4FF" Margin="0,0,18,8"/>
         </WrapPanel>
-        <TextBox x:Name="Preview" Grid.Row="3" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+        <DockPanel Grid.Row="3" Margin="0,0,0,8">
+            <TextBlock Text="Local workstation label (save to use):" Foreground="#B3C5DB" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <Button x:Name="SaveProfile" DockPanel.Dock="Right" Content="Save label" Padding="8,4" Margin="8,0,0,0"/>
+            <TextBox x:Name="ProfileLabel" MaxLength="80" ToolTip="Optional local label, such as Newsroom or Editing" Padding="6,4"/>
+        </DockPanel>
+        <TextBlock Grid.Row="4" Margin="0,0,0,4" Foreground="#B3C5DB" TextWrapping="Wrap"
+                   Text="Notes for IT (optional): What happened, when did it start, and what were you doing?"/>
+        <TextBox x:Name="Notes" Grid.Row="5" Height="65" Margin="0,0,0,10" MaxLength="2000" AcceptsReturn="True" TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto" Background="#101B2B" Foreground="#D8E6F7" BorderBrush="#293850" Padding="8"/>
+        <TextBox x:Name="Preview" Grid.Row="6" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" FontFamily="Consolas"
                  Background="#101B2B" Foreground="#D8E6F7" BorderBrush="#293850" Padding="10"/>
-        <DockPanel Grid.Row="4" Margin="0,12,0,0">
+        <DockPanel Grid.Row="7" Margin="0,12,0,0">
             <Button x:Name="Close" DockPanel.Dock="Right" Content="Close" Width="88" IsCancel="True"/>
             <Button x:Name="Save" DockPanel.Dock="Right" Content="Save report..." Margin="0,0,8,0" Padding="12,6"/>
+            <Button x:Name="Compare" DockPanel.Dock="Right" Content="Compare snapshots..." Margin="0,0,8,0" Padding="12,6"/>
             <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#9BB0C9"
                        Text="The saved file will contain exactly the preview above."/>
         </DockPanel>

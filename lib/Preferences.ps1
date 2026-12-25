@@ -233,6 +233,12 @@ function Initialize-Preferences {
             $state.Editors[$key] = $editor
         }
         if ($section -eq 'Disk space alerts') {
+            $historyLink = New-Button 'View saved drive history' 'Link'
+            $historyLink.ToolTip = 'Open History for the drive saved in Settings.'
+            $historyLink.HorizontalAlignment = 'Left'
+            $historyLink.Add_Click({ Show-Page 'Archive' })
+            [Windows.Controls.DockPanel]::SetDock($historyLink, 'Bottom')
+            $dock.Children.Add($historyLink) | Out-Null
             $state.DriveTrend = New-Label 'Drive trend will appear after readings arrive.' 13 '#A6B7CE'
             $state.DriveTrend.TextWrapping = 'Wrap'
             $state.DriveTrend.Margin = '0,8,0,0'

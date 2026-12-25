@@ -74,9 +74,95 @@ function Read-HistoryPoints {
     }
 }
 
+## A separate 31-slot archive stores only drive letters and free-space
+## measurements. Older files expire when their daily slot is reused.
+function Save-DriveHistoryPoint {
+    param ($Reading, [string] $Directory)
+
+    $drive = [string] $Reading.WatchDrive
+    $freeGB = $Reading.WatchDriveFreeGB
+    $freePercent = $Reading.WatchDriveFreePercent
+    if ($Reading.Timestamp -isnot [datetime] -or $drive -notmatch '^[A-Za-z]:$' -or
+        $null -eq $freeGB -or $null -eq $freePercent) { return }
+    $freeGB = [double] $freeGB
+    $freePercent = [double] $freePercent
+    if ([double]::IsNaN($freeGB) -or [double]::IsInfinity($freeGB) -or $freeGB -lt 0 -or $freeGB -gt 1000000000 -or
+        [double]::IsNaN($freePercent) -or [double]::IsInfinity($freePercent) -or $freePercent -lt 0 -or $freePercent -gt 100) { return }
+
+    $utc = $Reading.Timestamp.ToUniversalTime()
+    $day = $utc.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+    $slot = [int] ($utc.Date.Ticks / [TimeSpan]::TicksPerDay) % 31
+    $folder = Join-Path $Directory 'DriveHistory'
+    [IO.Directory]::CreateDirectory($folder) | Out-Null
+    $file = Join-Path $folder "pulse-drive-$slot.csv"
+    $header = "Pulse drive history 1,$day"
+    $first = $null
+    if ([IO.File]::Exists($file)) {
+        if (([IO.FileInfo] $file).Length -gt 262144) { throw 'Drive history slot is full.' }
+        $reader = [IO.File]::OpenText($file)
+        try { $first = $reader.ReadLine() }
+        finally { $reader.Dispose() }
+    }
+    if ($first -ne $header) {
+        if ($first) {
+            if ($first -notmatch '^Pulse drive history 1,(\d{4}-\d{2}-\d{2})$') { throw 'Unrecognized drive history file.' }
+            $previous = [datetime]::MinValue
+            if (![datetime]::TryParseExact($Matches[1], 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture,
+                [Globalization.DateTimeStyles]::None, [ref] $previous) -or ($utc.Date - $previous.Date).TotalDays -lt 31) {
+                throw 'Drive history slot is newer than the current reading.'
+            }
+        }
+        [IO.File]::WriteAllText($file, $header + [Environment]::NewLine)
+    }
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $line = '{0},{1},{2},{3}' -f $utc.Ticks, $drive.ToUpperInvariant(), $freeGB.ToString('0.##', $culture), $freePercent.ToString('0.##', $culture)
+    [IO.File]::AppendAllText($file, $line + [Environment]::NewLine)
+}
+
+## Return the newest point in each plotted interval for one drive. Missing
+## days remain gaps; a different selected drive is never mixed into a chart.
+function Read-DriveHistoryPoints {
+    param ([string] $Directory, [ValidateRange(1,720)] [int] $Hours, [string] $Drive)
+    if ($Drive -notmatch '^[A-Za-z]:$') { return }
+    $folder = Join-Path $Directory 'DriveHistory'
+    if (![IO.Directory]::Exists($folder)) { return }
+    $now = [datetime]::UtcNow
+    $start = $now.AddHours(-$Hours).Ticks
+    $interval = [TimeSpan]::FromMinutes([math]::Max(1, [math]::Ceiling($Hours / 8.0))).Ticks
+    $buckets = @{}
+    for ($index = 0; $index -lt 31; $index++) {
+        $file = Join-Path $folder "pulse-drive-$index.csv"
+        if (![IO.File]::Exists($file) -or ([IO.FileInfo] $file).Length -gt 262144) { continue }
+        foreach ($line in [IO.File]::ReadLines($file)) {
+            $fields = $line.Split(',')
+            if ($fields.Count -ne 4 -or $fields[0] -notmatch '^\d{18}$' -or $fields[1] -ne $Drive) { continue }
+            $ticks = [long] $fields[0]
+            if ($ticks -lt $start -or $ticks -gt $now.Ticks) { continue }
+            $gb = 0.0; $percent = 0.0
+            $culture = [Globalization.CultureInfo]::InvariantCulture
+            if (![double]::TryParse($fields[2], [Globalization.NumberStyles]::Float, $culture, [ref] $gb) -or
+                ![double]::TryParse($fields[3], [Globalization.NumberStyles]::Float, $culture, [ref] $percent) -or
+                [double]::IsNaN($gb) -or [double]::IsInfinity($gb) -or $gb -lt 0 -or $gb -gt 1000000000 -or
+                [double]::IsNaN($percent) -or [double]::IsInfinity($percent) -or $percent -lt 0 -or $percent -gt 100) { continue }
+            $bucket = [math]::Floor(($ticks - $start) / $interval)
+            if (!$buckets.ContainsKey($bucket) -or $ticks -gt $buckets[$bucket].Ticks) {
+                $buckets[$bucket] = @{ Ticks = $ticks; GB = $gb; Percent = $percent }
+            }
+        }
+    }
+    foreach ($key in ($buckets.Keys | Sort-Object)) {
+        $point = $buckets[$key]
+        [pscustomobject] @{
+            Timestamp = [datetime]::new($point.Ticks, [DateTimeKind]::Utc).ToLocalTime()
+            Drive = $Drive.ToUpperInvariant(); DriveFreeGB = $point.GB; DriveFreePercent = $point.Percent
+        }
+    }
+}
+
 function Initialize-Archive {
     $state.ArchiveHours = 24
     $state.ArchiveData = @()
+    $state.DriveArchiveData = @()
     $state.ArchivePlots = @()
     $base = [Windows.Controls.DockPanel]::new()
     $toolbar = [Windows.Controls.DockPanel]::new()
@@ -99,7 +185,7 @@ function Initialize-Archive {
     $base.Children.Add($toolbar) | Out-Null
     $grid = [Windows.Controls.Primitives.UniformGrid]::new()
     $grid.Columns = 2
-    $grid.Rows = 2
+    $grid.Rows = 3
     $grid.Margin = '-7'
     $specs = [ordered] @{
         'Utilization' = @('CpuPercent','GpuPercent','MemoryPercent')
@@ -117,6 +203,17 @@ function Initialize-Archive {
         $state.ArchivePlots += @{ Canvas = $canvas; Fields = $specs[$title] }
         $grid.Children.Add($box) | Out-Null
     }
+    $signals.DriveFreeGB = @('Free space', '#FFC478', ' GB')
+    $driveBox = Import-Layout 'Plot'
+    $state.DriveArchiveTitle = $driveBox.FindName('Title')
+    $state.DriveArchiveTitle.Text = 'Watched drive free space'
+    $state.DriveArchiveLegend = $driveBox.FindName('Legend')
+    $state.DriveArchiveNote = New-Label 'Waiting for locally saved drive readings.' 13 '#AAB9CF'
+    $state.DriveArchiveNote.TextWrapping = 'Wrap'
+    $state.DriveArchiveLegend.Children.Add($state.DriveArchiveNote) | Out-Null
+    $state.DriveArchiveCanvas = $driveBox.FindName('Chart')
+    Enable-ChartInspection $state.DriveArchiveCanvas
+    $grid.Children.Add($driveBox) | Out-Null
     $base.Children.Add($grid) | Out-Null
     $ui.Archive.Children.Add($base) | Out-Null
     $ui.Archive.Add_SizeChanged({ $state.Redraw = $true })
@@ -140,4 +237,16 @@ function Update-ArchiveView {
     foreach ($plot in $state.ArchivePlots) {
         Show-Chart $plot.Canvas $plot.Fields $points -WindowSeconds ($state.ArchiveHours * 3600) -GapSeconds ($interval * 120 + 10)
     }
+    $drive = if ($state.Settings.WatchDrive) { $state.Settings.WatchDrive } else { $env:SystemDrive }
+    $state.DriveArchiveTitle.Text = "Drive $drive free space (GB)"
+    $drivePoints = if ($state.Settings.Retain) { @($state.DriveArchiveData) } else { @() }
+    $state.DriveArchiveNote.Text = if (!$state.Settings.Retain) { 'Local history is off. Existing files are kept.' }
+        elseif (!$drivePoints.Count) { 'No saved readings for this drive yet.' }
+        elseif ($drivePoints.Count -eq 1) { 'One reading saved. More readings will show a trend.' }
+        else {
+            $delta = $drivePoints[-1].DriveFreeGB - $drivePoints[0].DriveFreeGB
+            '{0} points  /  {1:MMM d HH:mm} to {2:MMM d HH:mm}  /  Change {3:+0.##;-0.##;0} GB free' -f
+                $drivePoints.Count, $drivePoints[0].Timestamp, $drivePoints[-1].Timestamp, $delta
+        }
+    Show-Chart $state.DriveArchiveCanvas @('DriveFreeGB') $drivePoints -WindowSeconds ($state.ArchiveHours * 3600) -GapSeconds ($interval * 120 + 10)
 }

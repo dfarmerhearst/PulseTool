@@ -358,12 +358,17 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
-                        <UniformGrid x:Name="Breakdown" Rows="1" Margin="-5,0,-5,14" Visibility="Collapsed"/>
-                        <DockPanel Grid.Row="1" Margin="0,0,0,15">
+                        <Border x:Name="UpdateWarning" Grid.Row="0" Visibility="Collapsed" Background="#392E24" BorderBrush="#FFC478" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,10">
+                            <TextBlock x:Name="UpdateWarningText" Foreground="#FFDAA0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        </Border>
+                        <UniformGrid x:Name="Breakdown" Grid.Row="1" Rows="1" Margin="-5,0,-5,14" Visibility="Collapsed"/>
+                        <DockPanel Grid.Row="2" Margin="0,0,0,15">
                             <Button x:Name="OpenNative" DockPanel.Dock="Right" Margin="8,0,0,0"/>
+                            <Button x:Name="ExpectedApps" DockPanel.Dock="Right" Content="Expected apps..." Margin="8,0,0,0" Visibility="Collapsed"/>
                             <Border Background="#131D2B" CornerRadius="8" Padding="12,7" Width="280" HorizontalAlignment="Left" BorderBrush="#304056" BorderThickness="1">
                                 <DockPanel>
                                     <TextBlock Style="{StaticResource Icon}" Foreground="{StaticResource Subtle}" Text="&#xE721;" Margin="0,0,10,0"/>
@@ -375,7 +380,7 @@
                             </Border>
                             <TextBlock x:Name="RowCount" Style="{StaticResource Caption}" Margin="15,0,0,0"/>
                         </DockPanel>
-                        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="1">
+                        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="1">
                             <Grid>
                                 <DataGrid x:Name="Table" IsReadOnly="True" AutoGenerateColumns="False" HeadersVisibility="Column"
                                           GridLinesVisibility="None" SelectionMode="Single" SelectionUnit="FullRow"
@@ -387,7 +392,7 @@
                                            HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"/>
                             </Grid>
                         </Border>
-                        <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,13,0,0" Padding="16,11">
+                        <Border Grid.Row="4" Style="{StaticResource Card}" Margin="0,13,0,0" Padding="16,11">
                             <DockPanel>
                                 <DockPanel DockPanel.Dock="Top">
                                     <StackPanel x:Name="RowActions" Orientation="Horizontal" DockPanel.Dock="Right"/>

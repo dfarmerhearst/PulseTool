@@ -19,10 +19,14 @@ $sampleScript = {
 }
 
 $archiveScript = {
-    param ($Root, $Directory, $Hours)
+    param ($Root, $Directory, $Hours, $Drive)
     $ErrorActionPreference = 'Stop'
     . (Join-Path $Root 'lib\History.ps1')
-    Read-HistoryPoints $Directory $Hours
+    [pscustomobject] @{
+        Measurements = @(Read-HistoryPoints $Directory $Hours)
+        DrivePoints = @(Read-DriveHistoryPoints $Directory $Hours $Drive)
+        Drive = $Drive
+    }
 }
 
 $watchScript = {
@@ -204,6 +208,7 @@ function Add-Reading {
         $state.NextSave = $now + 60000
         try {
             Save-HistoryPoint $reading $state.DataPath
+            Save-DriveHistoryPoint $reading $state.DataPath
             if ($state.View -eq 'Archive') { Request-Archive }
         }
         catch {
@@ -229,9 +234,10 @@ function Receive-Work {
             'Watch' { Update-Watches $results[0] }
             'Archive' {
                 if (!$state.ArchivePending) {
-                    $state.ArchiveData = [object[]] $results
+                    $state.ArchiveData = [object[]] $results[0].Measurements
+                    $state.DriveArchiveData = [object[]] $results[0].DrivePoints
                     if ($state.View -eq 'Archive') {
-                        $ui.Export.IsEnabled = $results.Count -gt 0
+                        $ui.Export.IsEnabled = $state.ArchiveData.Count -gt 0
                         $state.Redraw = $true
                     }
                 }
@@ -320,10 +326,12 @@ function Update-Console {
         $state.ArchivePending = $false
         if ($SelfTest -or !$state.Settings.Retain) {
             $state.ArchiveData = @()
+            $state.DriveArchiveData = @()
             $state.Redraw = $true
         }
         else {
-            Start-Work 'Archive' $archiveScript @($appRoot, $state.DataPath, $state.ArchiveHours)
+            $drive = if ($state.Settings.WatchDrive) { $state.Settings.WatchDrive } else { $env:SystemDrive }
+            Start-Work 'Archive' $archiveScript @($appRoot, $state.DataPath, $state.ArchiveHours, $drive)
         }
     }
     if ($state.TableRequest -and !$state.Work.Table) {

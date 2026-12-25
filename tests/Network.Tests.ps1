@@ -108,12 +108,22 @@
     }
     Initialize-Connectivity
     $page = $state.Connectivity
+    if (!$page.Started -or !$page.EventTimeline) { throw 'Session connection timeline was not initialized.' }
     $page.Manager = [pscustomobject] @{ IsConnected = $true; IsConnectedToInternet = $true }
     $ui.Connectivity.Measure([Windows.Size]::new(900, 650))
     $ui.Connectivity.Arrange([Windows.Rect]::new(0, 0, 900, 650))
     $ui.Connectivity.UpdateLayout()
     Show-Connectivity
     if ($page.Bandwidth.Tag.Samples.Count -ne 12 -or $page.Observations.Count -ne 1) { throw 'Missing telemetry.' }
+    if ($page.Events.Count -ne 1 -or $page.Events[0].Message -notmatch 'Internet access') { throw 'Initial connection status was not recorded.' }
+    $page.Manager.IsConnectedToInternet = $false
+    $page.Manager.IsConnected = $false
+    Add-ConnectivityStatus
+    Add-ConnectivityStatus
+    $page.Manager.IsConnectedToInternet = $true
+    $page.Manager.IsConnected = $true
+    Add-ConnectivityStatus
+    if ($page.Events.Count -ne 3 -or (Get-ConnectionTimelineText) -notmatch 'Offline') { throw 'Connection changes were not recorded exactly once.' }
     Step-Adapter 1
     Update-Connectivity
     if ($page.Adapter.Text -ne 'Adapter B' -or $page.Down.Text -notmatch '100 Mbps') { throw 'Adapter switch failed.' }
@@ -156,6 +166,9 @@
     Add-PingObservation 'Success' 0
     Add-PingObservation 'TimedOut' $null
     if ($page.Diagnostic.Text -notmatch '1 of 2 replies') { throw 'Missing ping and zero-latency distinction failed.' }
+    if ((Get-ConnectionTimelineText) -notmatch 'No reply') { throw 'A user-started check result was missing from the timeline.' }
+    for ($i = 0; $i -lt 220; $i++) { Add-ConnectionEvent "Example $i" }
+    if ($page.Events.Count -ne 200 -or $page.Events[0].Message -ne 'Example 20') { throw 'Connection timeline is not bounded.' }
     $page.Mode = 'Ping'
     $state.View = 'Overview'
     Update-Connectivity

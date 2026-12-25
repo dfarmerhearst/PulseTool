@@ -73,7 +73,7 @@ function Update-OverviewDiskWarning {
             $when = if ($Timestamp -is [datetime]) { $Timestamp.ToString('yyyy-MM-dd HH:mm:ss') } else { 'time unavailable' }
             $state.OverviewDiskWarning = @{
                 Signature = $signature
-                Detail = "Low disk space: drive $Drive has $Free$Unit free (alert at $Threshold$Unit or less)."
+                Detail = "Low disk space: drive $Drive has $Free$Unit free (alert at $Threshold$Unit or less). Save your work and contact IT, or use Maintenance to review space."
                 Time = $when
             }
         }

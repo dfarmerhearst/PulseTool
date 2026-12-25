@@ -382,10 +382,11 @@ function Initialize-Connectivity {
         Names        = @()
         Selected     = ''
         Observations = [Collections.Generic.List[object]]::new()
+        Events       = [Collections.Generic.List[object]]::new()
         Probes       = [Collections.Generic.List[object]]::new()
         LastStatus   = -5000
         Redraw       = $true
-        Started      = $false
+        Started      = $true
         Mode         = 'Idle'
         TraceBusy    = $false
         NeighborBusy = $false
@@ -395,7 +396,7 @@ function Initialize-Connectivity {
     $names = @('AppHistory', 'AppRates', 'Access', 'AccessDot', 'Timeline', 'TimelineHint',
                'Adapter', 'Down', 'Up', 'SampleTime', 'Previous', 'Next', 'Position', 'Bandwidth',
                'Monitor', 'Resolve', 'Trace', 'Neighbors', 'Target', 'Hint', 'Diagnostic', 'Latency', 'EmptyLatency',
-               'SavedTargets', 'SaveTarget', 'RemoveTarget')
+               'SavedTargets', 'SaveTarget', 'RemoveTarget', 'EventTimeline')
     foreach ($key in $names) { $page[$key] = $layout.FindName($key) }
 
     if (!$SelfTest) {
@@ -420,6 +421,7 @@ function Initialize-Connectivity {
     $page.Next.Add_Click({ Step-Adapter -Direction 1 })
     $page.AppHistory.Add_Click({ Open-SystemTool 'Data usage' })
     $page.AppRates.Add_Click({ Open-SystemTool 'Resource Monitor' })
+    $page.EventTimeline.Add_Click({ Show-ConnectionTimeline })
     $page.Target.Add_TextChanged({
         $state.Connectivity.Hint.Visibility = if ($this.Text.Length) { 'Collapsed' } else { 'Visible' }
     })
@@ -437,6 +439,49 @@ function Initialize-Connectivity {
     })
     $page.SaveTarget.Add_Click({ Update-SavedDestination 'Save' })
     $page.RemoveTarget.Add_Click({ Update-SavedDestination 'Remove' })
+}
+
+## Session-only events avoid filling disk or repeatedly recording each ping.
+## Only Windows status changes and user-requested diagnostic transitions are kept.
+function Add-ConnectionEvent {
+    param ([string] $Message, [datetime] $Timestamp = (Get-Date))
+    $events = $state.Connectivity.Events
+    $events.Add([pscustomobject] @{ Timestamp = $Timestamp; Message = $Message })
+    while ($events.Count -gt 200) { $events.RemoveAt(0) }
+}
+
+function Get-ConnectionTimelineText {
+    $events = $state.Connectivity.Events
+    $lines = @('Windows status is observed while Pulse is open and monitoring is live.',
+               'Gaps, blocked ping and local-only access do not identify an outage cause.',
+               'These session entries can contain the destinations you checked.', '')
+    if (!$events.Count) { $lines += 'No connection events have been observed yet.' }
+    else {
+        foreach ($entry in $events) { $lines += ('{0:yyyy-MM-dd HH:mm:ss}  /  {1}' -f $entry.Timestamp, $entry.Message) }
+    }
+    return $lines -join [Environment]::NewLine
+}
+
+function Show-ConnectionTimeline {
+    $dialog = [Windows.Window]::new()
+    $dialog.Title = 'Pulse | Connection timeline'
+    $dialog.Owner = $window
+    $dialog.WindowStartupLocation = 'CenterOwner'
+    $dialog.Width = 760; $dialog.Height = 520
+    $dialog.MinWidth = 400; $dialog.MinHeight = 300
+    $panel = [Windows.Controls.DockPanel]::new()
+    $panel.Margin = '14'
+    $refresh = [Windows.Controls.Button]::new()
+    $refresh.Content = 'Refresh timeline'; $refresh.Padding = '10,6'; $refresh.Margin = '0,0,0,8'
+    [Windows.Controls.DockPanel]::SetDock($refresh, 'Top')
+    [void] $panel.Children.Add($refresh)
+    $text = [Windows.Controls.TextBox]::new()
+    $text.IsReadOnly = $true; $text.AcceptsReturn = $true; $text.TextWrapping = 'Wrap'
+    $text.VerticalScrollBarVisibility = 'Auto'; $text.Text = Get-ConnectionTimelineText
+    [void] $panel.Children.Add($text)
+    $refresh.Add_Click({ $text.Text = Get-ConnectionTimelineText })
+    $dialog.Content = $panel
+    [void] $dialog.ShowDialog()
 }
 
 function Update-SavedDestination {
@@ -543,7 +588,12 @@ function Add-ConnectivityStatus {
     ## connectivity while the computer was sleeping or Pulse was paused.
     if ($history.Count) {
         $gap = [math]::Min(120, [int] [math]::Floor(($now - $page.LastStatus) / 5000) - 1)
+        if ($gap -gt 0) { Add-ConnectionEvent 'Monitoring gap: status was not observed continuously.' $time; $page.LastObservedStatus = $null }
         for ($j = 0; $j -lt $gap; $j++) { $history.Add($null) }
+    }
+    if ($page.LastObservedStatus -ne $label) {
+        Add-ConnectionEvent "Windows reports: $label." $time
+        $page.LastObservedStatus = $label
     }
     $history.Add(@{ Color = $color; Hint = ('{0:HH:mm:ss}  /  {1}' -f $time, $label) })
     $page.LastStatus = $now
@@ -649,6 +699,7 @@ function Start-TraceRoute {
         $page.Trace.IsEnabled = $false
         Set-DiagnosticText "Tracing one route to $($destination.Name) (up to 12 hops)..."
         Start-Work 'Trace' $traceScript @($destination.Name) 'Connectivity'
+        Add-ConnectionEvent "Trace requested: $($destination.Name)."
     }
     catch {
         $page.TraceBusy = $false
@@ -664,6 +715,7 @@ function Complete-TraceRoute {
     $page.Trace.IsEnabled = !$state.Paused
     if ($Output) { Set-DiagnosticText $Output }
     else { Set-DiagnosticText 'Trace route returned no output. The destination or network may block traceroute.' }
+    Add-ConnectionEvent 'Trace ended; see diagnostic results for details.'
 }
 
 function Stop-ConnectionTest {
@@ -672,6 +724,11 @@ function Stop-ConnectionTest {
     $page = $state.Connectivity
     ## Release the ping handle. Any outstanding DNS lookup can finish in
     ## Windows but its result cannot trigger a ping after the user stops.
+    if ($page.Mode -ne 'Idle') {
+        $summary = if ($Message) { [string] $Message } else { 'Stopped.' }
+        if ($summary.Length -gt 512) { $summary = $summary.Substring(0, 512) + '...' }
+        Add-ConnectionEvent "$($page.Mode) check ended: $summary"
+    }
     if ($page.Pinger) { $page.Pinger.Dispose() }
     $page.Pinger = $null
     $page.Lookup = $null
@@ -694,6 +751,8 @@ function Start-ConnectionTest {
     if ($SelfTest) { Stop-ConnectionTest 'Network requests are off in self-test mode.'; return }
     try {
         $page.Mode = $Mode
+        $page.LastPingStatus = $null
+        Add-ConnectionEvent "$Mode check requested: $($destination.Name)."
         $page.Resolve.IsEnabled = $page.Target.IsEnabled = $false
         $page.Monitor.Content = 'Stop'
         $page.Probes.Clear()
@@ -728,6 +787,11 @@ function Add-PingObservation {
     param ($Status, $Duration)
 
     $page = $state.Connectivity
+    $pingState = if ($null -ne $Duration) { 'Reply received' } else { 'No reply' }
+    if ($page.LastPingStatus -ne $pingState) {
+        Add-ConnectionEvent "Ping $($page.Address): $pingState."
+        $page.LastPingStatus = $pingState
+    }
     $probes = $page.Probes
     $probes.Add([pscustomobject] @{ Timestamp = Get-Date; PingMs = $Duration })
     while ($probes.Count -gt 60 -or ($probes[-1].Timestamp - $probes[0].Timestamp).TotalSeconds -gt 180) {
@@ -763,6 +827,7 @@ function Update-ConnectionTest {
             $page.Lookup = $null
             if (!$addresses.Count) { throw 'No addresses were returned.' }
             if ($page.Mode -eq 'DNS') {
+                Add-ConnectionEvent 'DNS lookup returned addresses; see diagnostic results.'
                 Stop-ConnectionTest ('DNS addresses   /   ' + ($addresses -join ', '))
                 $page.EmptyLatency.Text = 'DNS lookup complete'
                 return

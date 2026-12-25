@@ -284,6 +284,7 @@ function Show-Page {
     $ui.Notice.Visibility = 'Collapsed'
     $ui.PageTitle.Text = $pages[$View][0]
     $tablePage = $pages[$View].Count -gt 2
+    $ui.ExpectedApps.Visibility = if ($View -eq 'Software') { 'Visible' } else { 'Collapsed' }
     $panel = if ($tablePage) { 'Inventory' } else { $View }
     foreach ($name in 'Overview', 'Performance', 'Inventory', 'Tools', 'Sensors', 'Gaming', 'Archive', 'Maintenance', 'Connectivity', 'Settings') {
         $ui[$name].Visibility = if ($name -eq $panel) { 'Visible' } else { 'Collapsed' }

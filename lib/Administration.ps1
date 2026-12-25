@@ -167,8 +167,16 @@ function Get-HealthRows {
     }
     catch { New-Check 'Disk health' 'Unavailable' 'No physical disk data' 'Inspect local drives in Storage.' 'Storage' }
 
+    ## Uptime is informational: a long-running machine is not itself a fault.
+    if ($null -ne $Reading.UptimeSeconds -and $Reading.UptimeSeconds -ge 0) {
+        $uptime = [TimeSpan]::FromSeconds([double] $Reading.UptimeSeconds)
+        $duration = '{0}d {1}h {2}m' -f [math]::Floor($uptime.TotalDays), $uptime.Hours, $uptime.Minutes
+        New-Check 'Uptime' 'Info' $duration 'A restart can interrupt active work; save work and coordinate before restarting.' 'Updates'
+    }
+    else { New-Check 'Uptime' 'Unavailable' 'No uptime reading' 'Refresh or check Task Manager.' 'Updates' }
+
     switch (Get-ReadinessRestart) {
-        'Pending' { New-Check 'Windows servicing' 'Review' 'A restart marker is present' 'Check Windows Update and schedule a restart when ready.' 'Updates' }
+        'Pending' { New-Check 'Windows servicing' 'Review' 'A restart marker is present' 'Save your work, check Windows Update and coordinate a restart when ready.' 'Updates' }
         'None found' { New-Check 'Windows servicing' 'OK' 'No servicing restart marker found' 'Other software can still require a restart.' 'Updates' }
         default { New-Check 'Windows servicing' 'Unavailable' 'Restart markers could not all be read' 'Check Windows Update for restart status.' 'Updates' }
     }
@@ -203,7 +211,7 @@ function Get-AdminRows {
 
     switch ($View) {
         'Health' {
-            Get-HealthRows $Reading $Settings | Sort-Object @{ Expression = { @('Review','Unavailable','OK').IndexOf($_.Status) } }
+            Get-HealthRows $Reading $Settings | Sort-Object @{ Expression = { @('Review','Unavailable','OK','Info').IndexOf($_.Status) } }
         }
         'USB' { Get-UsbInventory | Sort-Object Device }
         'Drivers' { Get-DriverChanges }

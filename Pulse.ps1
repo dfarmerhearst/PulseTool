@@ -48,6 +48,9 @@ $appRoot = $PSScriptRoot
 . "$appRoot\lib\NetworkDefense.ps1"
 . "$appRoot\lib\SavedTargets.ps1"
 . "$appRoot\lib\Support.ps1"
+. "$appRoot\lib\WorkstationProfile.ps1"
+. "$appRoot\lib\ExpectedApps.ps1"
+. "$appRoot\lib\Comparison.ps1"
 . "$appRoot\lib\Maintenance.ps1"
 . "$appRoot\lib\Learn.ps1"
 
@@ -71,6 +74,13 @@ $state = @{
     DataPath     = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'PulseConsole'
 }
 Read-Preferences
+if (!$SelfTest) {
+    try { $state.WorkstationProfile = Read-WorkstationProfile $state.DataPath }
+    catch {
+        Write-PulseError -Category Startup -Exception $_.Exception -Directory $state.DataPath
+        $state.StartupNotice = 'The workstation profile could not be read.'
+    }
+}
 
 ## 3. Read the window layout and index each named control. For example,
 ## $ui.Refresh is the refresh button in ui\Shell.xaml.
@@ -110,6 +120,11 @@ function Request-Refresh {
 ## Pause or resume sampling and update the related controls. Returns no value.
 function Switch-Monitoring {
     $state.Paused = !$state.Paused
+    if ($state.Connectivity) {
+        if ($state.Paused) { Add-ConnectionEvent 'Monitoring paused; connection status will not be observed.' }
+        else { Add-ConnectionEvent 'Monitoring resumed; waiting for the next Windows status.' }
+        $state.Connectivity.LastObservedStatus = $null
+    }
     $state.HighSince = $state.LastPower = $null
     if ($state.Paused) {
         $ui.PauseText.Text = 'Resume'
@@ -159,6 +174,7 @@ $window.Add_Closing({
 $ui.Dismiss.Add_Click({ $ui.Notice.Visibility = 'Collapsed' })
 $ui.Learn.Add_Click({ Show-Lesson $state.View })
 $ui.SupportSnapshot.Add_Click({ Show-SupportSnapshot })
+$ui.ExpectedApps.Add_Click({ Show-ExpectedApps })
 $ui.HudButton.Add_Click({ Switch-Hud })
 $ui.FullButton.Add_Click({ Switch-FullScreen })
 $ui.TrayButton.Add_Click({

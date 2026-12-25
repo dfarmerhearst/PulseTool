@@ -3,8 +3,10 @@
 function Get-SupportSnapshotText {
     param (
         $Sample, $Watch, [string] $Connectivity,
-        [ValidateSet('Identity', 'System', 'Storage', 'Network', 'Performance', 'Events')]
-        [string[]] $Sections = @()
+        [ValidateSet('Identity', 'Profile', 'System', 'Storage', 'Network', 'Performance', 'Events')]
+        [string[]] $Sections = @(),
+        [ValidateLength(0, 2000)] [string] $Notes = '',
+        [ValidateLength(0, 80)] [string] $Profile = ''
     )
 
     $lines = [Collections.Generic.List[string]]::new()
@@ -15,6 +17,10 @@ function Get-SupportSnapshotText {
     if ('Identity' -in $Sections) {
         $value = if ($Sample.ComputerName) { $Sample.ComputerName } else { 'Unavailable' }
         $lines.Add("Computer name: $value")
+    }
+    if ('Profile' -in $Sections) {
+        $value = if ($Profile) { $Profile } else { 'Not set' }
+        $lines.Add("Workstation label: $value")
     }
     if ('System' -in $Sections) {
         $os = if ($Sample.OsName) { $Sample.OsName } else { 'Unavailable' }
@@ -57,7 +63,12 @@ function Get-SupportSnapshotText {
             $lines.Add("Failed sign-in events in the last 10 minutes: $($Watch.FailedCount) (up to 100 checked)")
         } else { $lines.Add('Failed sign-in events: Unavailable') }
     }
-    if (!$Sections.Count) { $lines.Add('Select at least one section to include.') }
+    if (![string]::IsNullOrWhiteSpace($Notes)) {
+        $lines.Add('')
+        $lines.Add('Notes for IT:')
+        $lines.Add($Notes.Trim())
+    }
+    elseif (!$Sections.Count) { $lines.Add('Select at least one section or enter notes to include.') }
     return $lines -join [Environment]::NewLine
 }
 
@@ -69,22 +80,37 @@ function Show-SupportSnapshot {
         $dialog.Height = [math]::Max($dialog.MinHeight, [math]::Min($dialog.Height, [Windows.SystemParameters]::WorkArea.Height - 20))
         $preview = $dialog.FindName('Preview')
         $status = $dialog.FindName('Status')
+        $dialog.FindName('ProfileLabel').Text = [string] $state.WorkstationProfile
         $refresh = {
-            $sections = @(foreach ($name in 'Identity', 'System', 'Storage', 'Network', 'Performance', 'Events') {
+            $sections = @(foreach ($name in 'Identity', 'Profile', 'System', 'Storage', 'Network', 'Performance', 'Events') {
                 if ($dialog.FindName($name).IsChecked) { $name }
             })
             $sample = if ($state.History.Count) { $state.History[-1] } else { $null }
             $connectivity = if ($state.Connectivity -and $state.Connectivity.Started) { $state.Connectivity.Access.Text }
                             elseif ($state.Watch -and $state.Watch.Connectivity) { $state.Watch.Connectivity }
                             else { $null }
-            $preview.Text = Get-SupportSnapshotText -Sample $sample -Watch $state.Watch -Connectivity $connectivity -Sections $sections
-            $dialog.FindName('Save').IsEnabled = $sections.Count -gt 0
+            $notes = $dialog.FindName('Notes').Text
+            $preview.Text = Get-SupportSnapshotText -Sample $sample -Watch $state.Watch -Connectivity $connectivity -Sections $sections -Notes $notes -Profile ([string] $state.WorkstationProfile)
+            $dialog.FindName('Save').IsEnabled = $sections.Count -gt 0 -or ![string]::IsNullOrWhiteSpace($notes)
             $status.Text = 'The saved file will contain exactly the preview above.'
         }
-        foreach ($name in 'Identity', 'System', 'Storage', 'Network', 'Performance', 'Events') {
+        foreach ($name in 'Identity', 'Profile', 'System', 'Storage', 'Network', 'Performance', 'Events') {
             $dialog.FindName($name).Add_Checked($refresh)
             $dialog.FindName($name).Add_Unchecked($refresh)
         }
+        $dialog.FindName('Notes').Add_TextChanged($refresh)
+        $dialog.FindName('SaveProfile').Add_Click({
+            try {
+                if ($SelfTest) { throw 'Saving is disabled in self-test mode.' }
+                $state.WorkstationProfile = Save-WorkstationProfile $state.DataPath ($dialog.FindName('ProfileLabel').Text)
+                & $refresh
+                $status.Text = 'Workstation label saved locally. Select it above to include it in the report.'
+            }
+            catch {
+                $status.Text = 'Could not save the label. Use up to 80 characters on one line and check access to the Pulse data folder.'
+            }
+        })
+        $dialog.FindName('Compare').Add_Click({ Show-SnapshotComparison -Owner $dialog })
         $dialog.FindName('Save').Add_Click({
             try {
                 $save = [Microsoft.Win32.SaveFileDialog]::new()
