@@ -46,6 +46,7 @@ $appRoot = $PSScriptRoot
 . "$appRoot\lib\History.ps1"
 . "$appRoot\lib\Gaming.ps1"
 . "$appRoot\lib\NetworkDefense.ps1"
+. "$appRoot\lib\NetworkSettings.ps1"
 . "$appRoot\lib\SavedTargets.ps1"
 . "$appRoot\lib\Support.ps1"
 . "$appRoot\lib\WorkstationProfile.ps1"

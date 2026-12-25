@@ -12,7 +12,7 @@
         throw 'Table error notice exposed provider details.'
     }
     if ((Get-AlertGuidance 'Storage' 'Warning') -notmatch 'contact IT' -or
-        (Get-AlertGuidance 'Storage' 'Recovered') -notmatch 'returned below') {
+        (Get-AlertGuidance 'Storage' 'Recovered') -notmatch 'no longer reports') {
         throw 'Alert guidance did not distinguish an active warning from recovery.'
     }
 

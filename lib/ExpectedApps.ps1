@@ -30,6 +30,11 @@ function Read-ExpectedApps {
 
 function Save-ExpectedApps {
     param ([string] $Directory, [string[]] $Names)
+    ## Each array entry must remain one name. Do not silently turn embedded
+    ## line breaks into additional entries when this function is called.
+    foreach ($name in @($Names)) {
+        if ($name -match '[\r\n]') { throw 'Each application name must be on one line.' }
+    }
     $valid = @(ConvertFrom-ExpectedAppLines (@($Names) -join "`n"))
     [IO.Directory]::CreateDirectory($Directory) | Out-Null
     [IO.File]::WriteAllText((Join-Path $Directory 'expected-apps.json'), (ConvertTo-Json -InputObject $valid))

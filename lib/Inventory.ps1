@@ -312,6 +312,18 @@ function Get-InventoryStorage {
     }
 }
 
+## The adapter type is Windows' classification; virtual adapters can also
+## report Ethernet. Keep unknown types visible using their Windows name.
+function Get-NetworkAdapterTypeLabel {
+    param ([string] $Type)
+
+    switch ($Type) {
+        { $_ -in 'Ethernet', 'GigabitEthernet', 'FastEthernetT', 'FastEthernetFx', 'Ethernet3Megabit' } { 'Ethernet'; break }
+        'Wireless80211' { 'Wi-Fi'; break }
+        default { if ($Type) { $Type } else { 'Unknown' } }
+    }
+}
+
 function Get-InventoryNetwork {
     ## The .NET network API reads local configuration without probing hosts or
     ## resolving names. Link speed is the adapter rate, not current traffic.
@@ -340,6 +352,7 @@ function Get-InventoryNetwork {
 
         [pscustomobject]@{
             Adapter     = $adapter.Name
+            Type        = Get-NetworkAdapterTypeLabel ([string] $adapter.NetworkInterfaceType)
             Status      = $status
             Speed       = $speed
             IPv4        = $ipv4

@@ -22,7 +22,7 @@ $pages = [ordered] @{
     Connectivity= @('Connectivity',    0xE968)
     Network     = @('Network adapters',0xE774, 'Network settings')
     Connections = @('Connections',     0xE839, 'Resource Monitor')
-    WiFi        = @('Wi-Fi',           0xE701, 'Network settings')
+    WiFi        = @('Wi-Fi',           0xE701, 'Wi-Fi settings')
     Shares      = @('Local shares',    0xE8B7, 'Computer Management')
     Security    = @('Security',        0xEA18, 'Windows Security')
     Protection  = @('Protection',      0xE72E, 'Windows Security')
@@ -83,6 +83,7 @@ $toolDirectory = [ordered] @{
     }
     'Network, security & recovery' = [ordered] @{
         'Network settings'   = @('ms-settings:network-status', 'Network status and properties')
+        'Wi-Fi settings'     = @('ms-settings:network-wifi', 'Choose a wireless network in Windows')
         'Network adapters'   = @('ncpa.cpl',                   'Local network connections')
         'Windows Security'   = @('windowsdefender:',           'Protection and device health')
         'Firewall'           = @('firewall.cpl',               'Firewall and app permissions')
@@ -306,9 +307,8 @@ function Show-Page {
 
     if ($tablePage) {
         $ui.OpenNative.Content = $pages[$View][2] + '  ' + [char] 0x2197
-        $state.Rows = @()
-        $ui.Search.Clear()
         Request-Table
+        $ui.Search.Clear()
     }
     $state.Redraw = $true
 }

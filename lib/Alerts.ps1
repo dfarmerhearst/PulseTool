@@ -1,6 +1,8 @@
 ## An alert is raised when a condition begins, then rearmed on recovery.
 ## This keeps an ongoing problem from creating a new popup every two seconds.
 
+. (Join-Path $PSScriptRoot 'DiskReadings.ps1')
+
 function Initialize-Alerts {
     $state.Alerts = [Collections.Generic.List[object]]::new()
     $state.UsbLog = [Collections.Generic.List[object]]::new()
@@ -119,21 +121,10 @@ function Update-Thresholds {
     if ($null -ne $Reading.MemoryPercent) {
         Set-AlertState 'Memory' 'Memory' ($Reading.MemoryPercent -ge $options.MemoryLimit) "Memory $($Reading.MemoryPercent)% used. Threshold $($options.MemoryLimit)%."
     }
-    $driveName = if ($options.WatchDrive) { $options.WatchDrive } else { $env:SystemDrive }
-    $freePercent = $freeGB = $null
-    if ($Reading.WatchDrive -eq $driveName) {
-        $freePercent = $Reading.WatchDriveFreePercent
-        $freeGB = $Reading.WatchDriveFreeGB
-    }
-    elseif (!$Reading.WatchDrive -and !$options.WatchDrive) {
-        ## Compatibility with historical and simulated system-drive readings.
-        if ($null -ne $Reading.SystemDrivePercent) {
-            $freePercent = [math]::Round(100 - $Reading.SystemDrivePercent, 1)
-        }
-        if ($null -ne $Reading.SystemDriveTotalGB -and $null -ne $Reading.SystemDriveUsedGB) {
-            $freeGB = [math]::Max(0, [math]::Round($Reading.SystemDriveTotalGB - $Reading.SystemDriveUsedGB, 2))
-        }
-    }
+    $driveReading = Get-SelectedDriveReading $Reading $options
+    $driveName = $driveReading.Drive
+    $freePercent = $driveReading.FreePercent
+    $freeGB = $driveReading.FreeGB
     $free = if ($options.DiskUnit -eq 'GB') { $freeGB } else { $freePercent }
     $unit = if ($options.DiskUnit -eq 'GB') { ' GB' } else { '%' }
     Update-OverviewDiskWarning $driveName $free $unit $options.DiskFree $Reading.Timestamp

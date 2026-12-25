@@ -39,6 +39,14 @@
     $rejected = $false
     try { Assert-ComparisonSnapshot $bad } catch { $rejected = $true }
     if (!$rejected) { throw 'Invalid baseline measurement was accepted.' }
+    $badTimestamp = $after.PSObject.Copy(); $badTimestamp.Timestamp = $after.Timestamp + "`n"
+    $rejected = $false
+    try { Assert-ComparisonSnapshot $badTimestamp } catch { $rejected = $true }
+    if (!$rejected) { throw 'A baseline timestamp containing a control character was accepted.' }
+    $badComputer = $after.PSObject.Copy(); $badComputer.Computer = 'TEST-PC' + [char] 0x7f
+    $rejected = $false
+    try { Assert-ComparisonSnapshot $badComputer } catch { $rejected = $true }
+    if (!$rejected) { throw 'A baseline computer name containing a control character was accepted.' }
 
     ## Exercise the real WPF comparison button against invented state.
     Add-Type -AssemblyName WindowsBase, PresentationCore, PresentationFramework

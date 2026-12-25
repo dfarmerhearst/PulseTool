@@ -1,6 +1,8 @@
 ## Local administration snapshots. All changes to accounts, optional features
 ## and print jobs happen in Windows' own dialogs, with Windows permissions.
 
+. (Join-Path $PSScriptRoot 'DiskReadings.ps1')
+
 function Get-UsbInventory {
     $devices = Get-CimInstance Win32_PnPEntity -Filter "Present = TRUE AND DeviceID LIKE 'USB%'" -OperationTimeoutSec 6 -ErrorAction Stop
     foreach ($device in $devices) {
@@ -126,24 +128,10 @@ function Get-HealthRows {
         New-Check $check[0] $status $finding $check[5] $check[4]
     }
 
-    ## Only use a watched-drive sample that matches the current setting. A
-    ## pending worker may still return a reading for the previous selection.
-    $driveName = if ($Settings.WatchDrive) { $Settings.WatchDrive } else { $env:SystemDrive }
+    $driveReading = Get-SelectedDriveReading $Reading $Settings
+    $driveName = $driveReading.Drive
     $diskUnit = if ($Settings.DiskUnit -eq 'GB') { 'GB' } else { 'Percent' }
-    $free = $null
-    if ($Reading.WatchDrive -and $Reading.WatchDrive -eq $driveName) {
-        $free = if ($diskUnit -eq 'GB') { $Reading.WatchDriveFreeGB } else { $Reading.WatchDriveFreePercent }
-    }
-    elseif (!$Settings.WatchDrive -and !$Reading.WatchDrive) {
-        ## Older samples can lack watched-drive fields. They describe only
-        ## the system drive and must not be reused for a selected drive.
-        if ($diskUnit -eq 'GB' -and $null -ne $Reading.SystemDriveTotalGB -and $null -ne $Reading.SystemDriveUsedGB) {
-            $free = [math]::Round($Reading.SystemDriveTotalGB - $Reading.SystemDriveUsedGB, 2)
-        }
-        elseif ($diskUnit -eq 'Percent' -and $null -ne $Reading.SystemDrivePercent) {
-            $free = [math]::Round(100 - $Reading.SystemDrivePercent, 1)
-        }
-    }
+    $free = if ($diskUnit -eq 'GB') { $driveReading.FreeGB } else { $driveReading.FreePercent }
     $diskStatus = if ($null -eq $free) { 'Unavailable' } elseif ($free -le $Settings.DiskFree) { 'Review' } else { 'OK' }
     $diskLabel = if ($Settings.WatchDrive) { 'Watched drive' } else { 'System drive' }
     $unitLabel = if ($diskUnit -eq 'GB') { 'GB' } else { '%' }

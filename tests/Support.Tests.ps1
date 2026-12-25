@@ -33,6 +33,10 @@
     }
     $noNotes = Get-SupportSnapshotText -Sample $sample -Sections @('System') -Notes '  '
     if ($noNotes -match 'Notes for IT:') { throw 'Blank notes should not be included.' }
+    $safeNotes = Get-SupportSnapshotText -Sample $sample -Sections @() -Notes ("Issue`r`n" + [char] 0x1b + 'Details')
+    if ($safeNotes.Contains([string] [char] 0x1b) -or $safeNotes -notmatch 'Issue\r\nDetails') {
+        throw 'Notes did not preserve line breaks while removing a terminal control character.'
+    }
     if ((Get-SupportSnapshotText -Sample $sample -Sections @('System') -Profile 'Newsroom') -match 'Newsroom') { throw 'Unselected workstation label leaked into the report.' }
     if ((Get-SupportSnapshotText -Sample $sample -Sections @('Profile') -Profile 'Newsroom') -notmatch 'Workstation label: Newsroom') { throw 'Selected workstation label missing.' }
     $tooLong = $false

@@ -1,6 +1,19 @@
-## Error logging accepts fixed categories and records exception types only.
-## It never records exception messages, hostnames, paths or collected data.
+## Error logging accepts fixed categories and records only approved framework
+## exception types. It never records exception messages or dynamic type names.
 $script:PulseErrorLastLogged = @{}
+$script:PulseAllowedExceptionTypes = @{}
+foreach ($allowedType in @(
+    [System.Exception], [System.ArgumentException], [System.ArgumentNullException],
+    [System.ArgumentOutOfRangeException], [System.InvalidOperationException],
+    [System.NotSupportedException], [System.TimeoutException],
+    [System.UnauthorizedAccessException], [System.Security.SecurityException],
+    [System.IO.IOException], [System.IO.FileNotFoundException],
+    [System.IO.DirectoryNotFoundException], [System.IO.PathTooLongException],
+    [System.IO.InvalidDataException], [System.FormatException],
+    [System.OverflowException], [System.ComponentModel.Win32Exception],
+    [System.Runtime.InteropServices.COMException], [System.Net.WebException],
+    [System.Net.Sockets.SocketException], [System.Management.Automation.RuntimeException]
+)) { $script:PulseAllowedExceptionTypes[$allowedType.FullName] = $allowedType }
 
 function Write-PulseError {
     param (
@@ -18,8 +31,13 @@ function Write-PulseError {
     ## Logging is best effort. A locked or unavailable data folder must never
     ## hide the original error or prevent the application from continuing.
     try {
-        $type = $Exception.GetBaseException().GetType().FullName
-        if ($type -notmatch '^[A-Za-z0-9_.+`]{1,180}$') { $type = 'UnknownException' }
+        ## A custom exception's type name can itself contain sensitive text.
+        ## Compare actual type identities, not just their names, so a custom
+        ## type with a framework-like name cannot bypass the allowlist.
+        $exceptionType = $Exception.GetBaseException().GetType()
+        $name = $exceptionType.FullName
+        $approved = if ($name) { $script:PulseAllowedExceptionTypes[$name] } else { $null }
+        $type = if ($approved -and $approved -eq $exceptionType) { $name } else { 'OtherException' }
         $now = [DateTime]::UtcNow
         $key = "$Category|$type"
         if ($script:PulseErrorLastLogged.ContainsKey($key) -and

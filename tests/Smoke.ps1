@@ -139,6 +139,20 @@ function Invoke-PulseSelfTest {
     $state.Editors.DiskFree.Text = '10'
     Invoke-TestClick $state.ApplySettings
     if ($state.Settings.DiskUnit -ne 'Percent' -or $state.Settings.DiskFree -ne 10) { throw 'Restoring the percentage threshold failed.' }
+    $originalInterval = $state.Editors.Interval.Text
+    $state.Editors.Interval.Text = '0'
+    Invoke-TestClick $state.ApplySettings
+    if ($ui.NoticeText.Text -notmatch 'Interval must be a whole number') { throw 'Settings validation did not explain the invalid input.' }
+    $state.Editors.Interval.Text = $originalInterval
+    $originalSetPreferences = (Get-Item Function:\Set-Preferences).ScriptBlock
+    try {
+        Set-Item Function:\Set-Preferences -Value { throw [ArgumentException]::new('PRIVATE-provider-detail') }
+        Invoke-TestClick $state.ApplySettings
+        if ($ui.NoticeText.Text -match 'PRIVATE-provider-detail' -or $ui.NoticeText.Text -notmatch 'could not be applied') {
+            throw 'A settings provider error was exposed to the window.'
+        }
+    }
+    finally { Set-Item Function:\Set-Preferences -Value $originalSetPreferences }
     $ui.MenuSearch.Text = 'Firewall'
     if ($state.Menu.Firewall.Visibility -ne 'Visible') { throw 'Menu search failed.' }
     $ui.MenuSearch.Clear()

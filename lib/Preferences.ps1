@@ -262,7 +262,10 @@ function Initialize-Preferences {
                     elseif ($editor -is [Windows.Controls.CheckBox]) { $editor.IsChecked }
                     else { $editor.Text }
             }
-            $settings = ConvertTo-Preferences $values
+            ## Validation messages are written by Pulse and contain only
+            ## setting names and permitted ranges. Other failures stay generic.
+            try { $settings = ConvertTo-Preferences $values }
+            catch [ArgumentException] { Show-Notice $_.Exception.Message; return }
             if (!$SelfTest) {
                 try {
                     [IO.Directory]::CreateDirectory($state.DataPath) | Out-Null
@@ -291,7 +294,6 @@ function Initialize-Preferences {
             if ($state.Hud) { $state.Hud.Opacity = $state.Settings.Opacity / 100.0 }
             Show-Notice 'Settings applied. New thresholds take effect on the next reading.'
         }
-        catch [ArgumentException] { Show-Notice $_.Exception.Message }
         catch {
             Write-PulseError -Category Operation -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
             Show-Notice 'Settings could not be applied. Check the entered values and try again.'

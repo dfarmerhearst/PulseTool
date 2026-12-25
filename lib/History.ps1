@@ -3,6 +3,28 @@
 $archiveFields = @('CpuPercent','MemoryPercent','GpuPercent','VramPercent','SystemDrivePercent',
                    'DownloadMbps','UploadMbps','DiskReadMBps','DiskWriteMBps','GpuTemp','GpuWatts')
 
+## Read only a short header. A damaged file with no line break must not force
+## the whole file into memory when checking whether a daily slot can rotate.
+function Read-HistorySlotHeader {
+    param ([string] $Path)
+
+    $reader = [IO.File]::OpenText($Path)
+    try {
+        $header = [Text.StringBuilder]::new()
+        while ($true) {
+            $character = $reader.Read()
+            if ($character -eq -1) {
+                if (!$header.Length) { return $null }
+                return $header.ToString()
+            }
+            if ($character -eq 10 -or $character -eq 13) { return $header.ToString() }
+            if ($header.Length -ge 512) { throw 'Unrecognized history file header.' }
+            [void] $header.Append([char] $character)
+        }
+    }
+    finally { $reader.Dispose() }
+}
+
 function Save-HistoryPoint {
     param ($Reading, $Directory)
 
@@ -17,12 +39,21 @@ function Save-HistoryPoint {
     $header = "Pulse 1,$day," + ($archiveFields -join ',')
     $first = $null
     if ([IO.File]::Exists($file)) {
-        $reader = [IO.File]::OpenText($file)
-        try { $first = $reader.ReadLine() }
-        finally { $reader.Dispose() }
+        $first = Read-HistorySlotHeader $file
+        if (!$first -and ([IO.FileInfo] $file).Length -gt 0) { throw 'Unrecognized history file header.' }
     }
     if ($first -ne $header) {
-        if ($first -and $first -notlike 'Pulse 1,*') { throw "Unrecognized history file in $folder." }
+        if ($first) {
+            if ($first -notmatch '^Pulse 1,(\d{4}-\d{2}-\d{2}),') { throw 'Unrecognized history file header.' }
+            $previousDay = $Matches[1]
+            $expected = 'Pulse 1,' + $previousDay + ',' + ($archiveFields -join ',')
+            if ($first -cne $expected) { throw 'History slot has a different schema.' }
+            $previous = [datetime]::MinValue
+            if (![datetime]::TryParseExact($previousDay, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture,
+                [Globalization.DateTimeStyles]::None, [ref] $previous) -or ($utc.Date - $previous.Date).TotalDays -lt 31) {
+                throw 'History slot is newer than the current reading or has a different schema.'
+            }
+        }
         [IO.File]::WriteAllText($file, $header + [Environment]::NewLine)
     }
     $values = foreach ($key in $archiveFields) {
@@ -98,10 +129,8 @@ function Save-DriveHistoryPoint {
     $header = "Pulse drive history 1,$day"
     $first = $null
     if ([IO.File]::Exists($file)) {
-        if (([IO.FileInfo] $file).Length -gt 262144) { throw 'Drive history slot is full.' }
-        $reader = [IO.File]::OpenText($file)
-        try { $first = $reader.ReadLine() }
-        finally { $reader.Dispose() }
+        $first = Read-HistorySlotHeader $file
+        if (!$first -and ([IO.FileInfo] $file).Length -gt 0) { throw 'Unrecognized drive history file header.' }
     }
     if ($first -ne $header) {
         if ($first) {
@@ -114,6 +143,7 @@ function Save-DriveHistoryPoint {
         }
         [IO.File]::WriteAllText($file, $header + [Environment]::NewLine)
     }
+    elseif (([IO.FileInfo] $file).Length -gt 262144) { throw 'Drive history slot is full.' }
     $culture = [Globalization.CultureInfo]::InvariantCulture
     $line = '{0},{1},{2},{3}' -f $utc.Ticks, $drive.ToUpperInvariant(), $freeGB.ToString('0.##', $culture), $freePercent.ToString('0.##', $culture)
     [IO.File]::AppendAllText($file, $line + [Environment]::NewLine)

@@ -1,3 +1,9 @@
+## Remove terminal control characters while preserving readable note text.
+function ConvertTo-SafeSupportNotes {
+    param ([AllowEmptyString()] [string] $Text)
+    return $Text -replace '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', ''
+}
+
 ## Build a text report only from Pulse's existing readings and watches. This
 ## function performs no network queries and can be used with sample data.
 function Get-SupportSnapshotText {
@@ -63,6 +69,9 @@ function Get-SupportSnapshotText {
             $lines.Add("Failed sign-in events in the last 10 minutes: $($Watch.FailedCount) (up to 100 checked)")
         } else { $lines.Add('Failed sign-in events: Unavailable') }
     }
+    ## Text can be pasted from other programs. Keep ordinary tabs and line
+    ## breaks, but omit terminal control characters from exported reports.
+    $Notes = ConvertTo-SafeSupportNotes $Notes
     if (![string]::IsNullOrWhiteSpace($Notes)) {
         $lines.Add('')
         $lines.Add('Notes for IT:')
@@ -81,8 +90,11 @@ function Show-SupportSnapshot {
         $preview = $dialog.FindName('Preview')
         $status = $dialog.FindName('Status')
         $dialog.FindName('ProfileLabel').Text = [string] $state.WorkstationProfile
+        ## Keep checkbox discovery and change handlers on the same list so a
+        ## newly added report section cannot be displayed without refreshing.
+        $sectionNames = @('Identity', 'Profile', 'System', 'Storage', 'Network', 'Performance', 'Events')
         $refresh = {
-            $sections = @(foreach ($name in 'Identity', 'Profile', 'System', 'Storage', 'Network', 'Performance', 'Events') {
+            $sections = @(foreach ($name in $sectionNames) {
                 if ($dialog.FindName($name).IsChecked) { $name }
             })
             $sample = if ($state.History.Count) { $state.History[-1] } else { $null }
@@ -90,11 +102,12 @@ function Show-SupportSnapshot {
                             elseif ($state.Watch -and $state.Watch.Connectivity) { $state.Watch.Connectivity }
                             else { $null }
             $notes = $dialog.FindName('Notes').Text
+            $reportNotes = ConvertTo-SafeSupportNotes $notes
             $preview.Text = Get-SupportSnapshotText -Sample $sample -Watch $state.Watch -Connectivity $connectivity -Sections $sections -Notes $notes -Profile ([string] $state.WorkstationProfile)
-            $dialog.FindName('Save').IsEnabled = $sections.Count -gt 0 -or ![string]::IsNullOrWhiteSpace($notes)
+            $dialog.FindName('Save').IsEnabled = $sections.Count -gt 0 -or ![string]::IsNullOrWhiteSpace($reportNotes)
             $status.Text = 'The saved file will contain exactly the preview above.'
         }
-        foreach ($name in 'Identity', 'Profile', 'System', 'Storage', 'Network', 'Performance', 'Events') {
+        foreach ($name in $sectionNames) {
             $dialog.FindName($name).Add_Checked($refresh)
             $dialog.FindName($name).Add_Unchecked($refresh)
         }

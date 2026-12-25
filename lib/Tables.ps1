@@ -11,7 +11,7 @@ function Show-TableError {
 ## Advice is informational; no cleanup, restart, or security change is run.
 function Get-AlertGuidance {
     param ([string] $Source, [string] $Status)
-    if ($Status -eq 'Recovered') { return 'This reading returned below the configured threshold. Continue monitoring if the problem returns.' }
+    if ($Status -eq 'Recovered') { return 'The latest check no longer reports this condition. Continue monitoring if the problem returns.' }
     switch ($Source) {
         'Storage' { 'Save your work and contact IT, or use Maintenance to review space on the named drive.' }
         'CPU' { 'Check the Processes page for busy applications and note when the slowdown occurs.' }
@@ -202,6 +202,15 @@ function Show-Selection {
     }
     if ($state.View -eq 'Services') { Show-ServiceLinks $row.Name }
     if ($state.View -in 'Printers', 'Jobs') { Add-QueueLink $row.Printer }
+    if ($state.View -eq 'WiFi') {
+        ## Windows owns the network selection and any credential prompt.
+        ## Pulse does not receive passwords or issue a connection command.
+        $changeWifi = New-Button 'Change Wi-Fi in Windows' 'Link'
+        $changeWifi.ToolTip = 'Open Windows Wi-Fi settings to choose a network and enter a password if required.'
+        $changeWifi.Add_Click({ Open-SystemTool 'Wi-Fi settings' })
+        $ui.RowActions.Children.Add($changeWifi) | Out-Null
+    }
+    if ($state.View -eq 'Network') { Add-NetworkAdapterSettingsLink $row }
     if ($state.View -eq 'Groups') {
         $manage = New-Button 'User accounts' 'Link'
         $manage.Add_Click({ Open-SystemTool 'User accounts' })

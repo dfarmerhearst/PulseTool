@@ -88,7 +88,7 @@ $traceScript = {
     }
 
     $start = [Diagnostics.ProcessStartInfo]::new()
-    $start.FileName = Join-Path $env:SystemRoot 'System32\tracert.exe'
+    $start.FileName = Join-Path ([Environment]::SystemDirectory) 'tracert.exe'
     $start.Arguments = "-d -h 12 -w 800 $Destination"
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -172,6 +172,27 @@ function Update-LiveStatus {
     $ui.LiveStatus.Foreground = $ui.LiveDot.Fill = $color
 }
 
+## Keep the two independent archives from blocking each other if one fails.
+function Save-ReadingHistories {
+    param ($Reading)
+
+    $saved = $false
+    $failed = $false
+    foreach ($archive in 'Measurements', 'Drive') {
+        try {
+            if ($archive -eq 'Measurements') { Save-HistoryPoint $Reading $state.DataPath }
+            else { Save-DriveHistoryPoint $Reading $state.DataPath }
+            $saved = $true
+        }
+        catch {
+            $failed = $true
+            Write-PulseError -Category History -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+        }
+    }
+    if ($failed) { Show-Notice 'Could not save some local history. Check that Pulse can write to its data folder.' }
+    if ($saved -and $state.View -eq 'Archive') { Request-Archive }
+}
+
 function Add-Reading {
     param ($Result)
 
@@ -206,15 +227,7 @@ function Add-Reading {
     $now = $state.Clock.ElapsedMilliseconds
     if (!$SelfTest -and $state.Settings.Retain -and $now -ge $state.NextSave) {
         $state.NextSave = $now + 60000
-        try {
-            Save-HistoryPoint $reading $state.DataPath
-            Save-DriveHistoryPoint $reading $state.DataPath
-            if ($state.View -eq 'Archive') { Request-Archive }
-        }
-        catch {
-            Write-PulseError -Category History -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
-            Show-Notice 'Could not save local history. Check that Pulse can write to its data folder.'
-        }
+        Save-ReadingHistories $reading
     }
     $state.Redraw = $true
 }

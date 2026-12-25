@@ -11,6 +11,9 @@
         Save-ExpectedApps $tempDirectory $names
         $loaded = @(Read-ExpectedApps $tempDirectory)
         if ($loaded.Count -ne 2 -or $loaded[0] -ne 'Example Editor') { throw 'Saved expected names did not round-trip.' }
+        $rejected = $false
+        try { Save-ExpectedApps $tempDirectory @("Example Editor`nUnexpected App") } catch { $rejected = $true }
+        if (!$rejected -or @(Read-ExpectedApps $tempDirectory).Count -ne 2) { throw 'An embedded line break changed the saved list.' }
         $installed = @([pscustomobject] @{ Application = 'EXAMPLE EDITOR'; Version = '1.0' })
         $rows = @(Compare-ExpectedApps $loaded $installed $true)
         if ($rows[0].Result -ne 'Found' -or $rows[1].Result -ne 'Not found in available list') { throw 'Exact name comparison failed.' }

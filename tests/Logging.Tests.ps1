@@ -17,6 +17,24 @@
             throw 'The category or exception type is missing.'
         }
         if ($content.Contains($privateText) -or $content.Contains($directory)) { throw 'Private error details were logged.' }
+        ## Type names can also contain private identifiers; reject arbitrary
+        ## custom namespaces even when they contain only ordinary characters.
+        if (!('ExampleSensitiveMarker.CustomError' -as [type])) {
+            Add-Type -TypeDefinition 'namespace ExampleSensitiveMarker { public class CustomError : System.Exception { } }' -WarningAction SilentlyContinue
+        }
+        Write-PulseError -Category Monitoring -Exception ([ExampleSensitiveMarker.CustomError]::new()) -Directory $directory
+        $customContent = [IO.File]::ReadAllText($path)
+        if ($customContent -match 'ExampleSensitiveMarker' -or $customContent -notmatch 'Monitoring\s+OtherException') {
+            throw 'A custom exception type name was exposed.'
+        }
+        ## A dynamic type can even copy an allowed name; the logger must
+        ## verify the real framework type, not just the matching string.
+        $spoofType = Add-Type -TypeDefinition 'namespace System { public class TimeoutException : System.Exception { } }' -PassThru -WarningAction SilentlyContinue
+        $spoofException = [Activator]::CreateInstance($spoofType)
+        Write-PulseError -Category Trace -Exception $spoofException -Directory $directory
+        $customContent = [IO.File]::ReadAllText($path)
+        if ($customContent -notmatch 'Trace\s+OtherException') { throw 'A spoofed exception type bypassed the allowlist.' }
+        $content = $customContent
         Write-PulseError -Category Sampling -Exception $exception -Directory $directory
         if ([IO.File]::ReadAllText($path) -ne $content) { throw 'Repeated failures were not rate limited.' }
 

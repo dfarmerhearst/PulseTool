@@ -33,10 +33,12 @@ function Assert-ComparisonSnapshot {
     param ($Snapshot)
     if (!$Snapshot -or $Snapshot.Schema -ne 1) { throw 'This is not a supported Pulse baseline.' }
     $parsedTime = [datetime]::MinValue
-    if (![datetime]::TryParse([string] $Snapshot.Timestamp, [ref] $parsedTime)) { throw 'The baseline timestamp is invalid.' }
+    $timestampText = [string] $Snapshot.Timestamp
+    if ($timestampText.Length -gt 64 -or $timestampText -match '[\x00-\x1f\x7f]' -or
+        ![datetime]::TryParse($timestampText, [ref] $parsedTime)) { throw 'The baseline timestamp is invalid.' }
     foreach ($name in 'Computer', 'SystemDrive', 'Connectivity') {
         $value = [string] $Snapshot.$name
-        if ($value.Length -gt 253 -or $value -match '[\r\n\x00-\x1f]') { throw 'A baseline field is invalid.' }
+        if ($value.Length -gt 253 -or $value -match '[\x00-\x1f\x7f]') { throw 'A baseline field is invalid.' }
     }
     foreach ($name in 'FreeGB', 'MemoryPercent') {
         $value = $Snapshot.$name
@@ -52,8 +54,8 @@ function Assert-ComparisonSnapshot {
     $services = @($Snapshot.Services | Where-Object { $null -ne $_ })
     if ($services.Count -gt 10) { throw 'The baseline contains too many services.' }
     foreach ($service in $services) {
-        if (!$service.Name -or ([string] $service.Name).Length -gt 128 -or [string] $service.Name -match '[\r\n\x00-\x1f]' -or
-            ([string] $service.Status).Length -gt 40 -or [string] $service.Status -match '[\r\n\x00-\x1f]') {
+        if (!$service.Name -or ([string] $service.Name).Length -gt 128 -or [string] $service.Name -match '[\x00-\x1f\x7f]' -or
+            ([string] $service.Status).Length -gt 40 -or [string] $service.Status -match '[\x00-\x1f\x7f]') {
             throw 'A baseline service is invalid.'
         }
     }
