@@ -112,6 +112,9 @@ function Invoke-PulseSelfTest {
     }
     Write-Output 'Custom views and lessons ready.'
     Show-Page 'Settings'
+    if (!$state.Editors.WatchDrive -or !$state.Editors.DiskFree -or !$state.Editors.DiskUnit -or !$state.DriveTrend -or !$ui.DiskWarning -or !$ui.DiskWarningText) {
+        throw 'Disk space alert controls are missing from Settings.'
+    }
     foreach ($theme in 'Arctic', 'Matrix', 'Cyberpunk', 'Midnight') {
         $state.Editors.Theme.SelectedItem = $theme
         $state.Editors.ShowDrive.IsChecked = $theme -eq 'Midnight'
@@ -119,6 +122,22 @@ function Invoke-PulseSelfTest {
         if ($state.Settings.Theme -ne $theme) { throw "Saving theme failed. $($ui.NoticeText.Text)" }
         if ($state.Settings.ShowDrive -ne ($theme -eq 'Midnight')) { throw 'Widget update failed.' }
     }
+    Update-OverviewDiskWarning 'D:' 5 '%' 10 (Get-Date)
+    if ($ui.DiskWarning.Visibility -ne 'Visible') { throw 'Overview disk warning did not appear.' }
+    $state.Editors.DiskUnit.SelectedItem = 'GB'
+    $state.Editors.DiskFree.Text = '12.5'
+    Invoke-TestClick $state.ApplySettings
+    if ($state.Settings.DiskUnit -ne 'GB' -or $state.Settings.DiskFree -ne 12.5) { throw 'Saving the GB disk threshold failed.' }
+    if ($ui.DiskWarning.Visibility -ne 'Collapsed') { throw 'Previous warning did not clear after a threshold change.' }
+    Show-Preferences
+    $reloadedDisk = ConvertTo-Preferences @{ DiskUnit = $state.Editors.DiskUnit.SelectedItem; DiskFree = $state.Editors.DiskFree.Text }
+    if ($reloadedDisk.DiskUnit -ne 'GB' -or $reloadedDisk.DiskFree -ne 12.5) {
+        throw 'Reloading the GB disk threshold failed.'
+    }
+    $state.Editors.DiskUnit.SelectedItem = 'Percent'
+    $state.Editors.DiskFree.Text = '10'
+    Invoke-TestClick $state.ApplySettings
+    if ($state.Settings.DiskUnit -ne 'Percent' -or $state.Settings.DiskFree -ne 10) { throw 'Restoring the percentage threshold failed.' }
     $ui.MenuSearch.Text = 'Firewall'
     if ($state.Menu.Firewall.Visibility -ne 'Visible') { throw 'Menu search failed.' }
     $ui.MenuSearch.Clear()

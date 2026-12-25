@@ -121,6 +121,38 @@
     $page.Target.Text = 'example.test'
     Start-ConnectionTest 'Ping'
     if ($page.Mode -ne 'Idle' -or $page.Diagnostic.Text -notmatch 'off in self-test') { throw 'Self-test guard failed.' }
+    ## Simulate a slow neighbor request: the click schedules a worker instead
+    ## of querying Windows on the UI thread, then displays the returned rows.
+    function Start-Work { param ($Kind, $Code, $Arguments, $View) $script:neighborRequest = $Kind }
+    $script:neighborRequest = $null
+    Show-LocalNeighbors
+    if (!$page.NeighborBusy -or $script:neighborRequest -ne 'Neighbors') { throw 'Neighbor query was not scheduled.' }
+    Update-Connectivity
+    if ($page.Trace.IsEnabled -or $page.Monitor.IsEnabled -or $page.Neighbors.IsEnabled) { throw 'A diagnostic remained available during neighbor lookup.' }
+    Complete-LocalNeighbors @([pscustomobject] @{ InterfaceAlias = 'Example'; IPAddress = '192.0.2.1'; LinkLayerAddress = '00-11-22-33-44-55'; State = 'Reachable' })
+    if ($page.NeighborBusy -or $page.Diagnostic.Text -notmatch '192\.0\.2\.1') { throw 'Neighbor lookup did not display the result.' }
+    Complete-LocalNeighbors @()
+    if ($page.Diagnostic.Text -notmatch 'no usable') { throw 'Empty neighbor cache was not reported.' }
+    ## Exercise the real worker handoff with invented rows, without querying
+    ## Windows or contacting a network destination.
+    . (Join-Path $appRoot 'lib\Workers.ps1')
+    $state.Work = @{}
+    $state.Workers = @{}
+    $neighborScript = {
+        param ($Root)
+        Start-Sleep -Milliseconds 100
+        [pscustomobject] @{ InterfaceAlias = 'Example'; IPAddress = '192.0.2.2'; LinkLayerAddress = '00-11-22-33-44-55'; State = 'Reachable' }
+    }
+    try {
+        Show-LocalNeighbors
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        while ($state.Work.Neighbors -and $wait.Elapsed.TotalSeconds -lt 10) {
+            Receive-Work 'Neighbors'
+            Start-Sleep -Milliseconds 20
+        }
+        if ($state.Work.Neighbors -or $page.NeighborBusy -or $page.Diagnostic.Text -notmatch '192\.0\.2\.2') { throw 'Background neighbor handoff failed.' }
+    }
+    finally { Stop-Workers }
     Add-PingObservation 'Success' 0
     Add-PingObservation 'TimedOut' $null
     if ($page.Diagnostic.Text -notmatch '1 of 2 replies') { throw 'Missing ping and zero-latency distinction failed.' }

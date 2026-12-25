@@ -3,7 +3,7 @@
 ## confirmed actions. Only the main thread ever changes the window.
 
 $sampleScript = {
-    param ($Root, $Reset, $ExtraSensors)
+    param ($Root, $Reset, $ExtraSensors, $WatchDrive)
 
     $ErrorActionPreference = 'Stop'
     if (!$global:PulseSensorsLoaded) {
@@ -13,7 +13,7 @@ $sampleScript = {
     ## A pause must not average minutes of earlier activity into a fresh rate.
     if ($Reset) { $script:SensorState.Previous = $null }
     [pscustomobject] @{
-        Reading = Get-SystemSample -ExtraSensors $ExtraSensors
+        Reading = Get-SystemSample -ExtraSensors $ExtraSensors -WatchDrive $WatchDrive
         Leaders = @(Get-TopProcesses)
     }
 }
@@ -64,6 +64,13 @@ $operationScript = {
     Invoke-LocalOperation -Action $Action -Row $Row -Confirmed
 }
 
+$neighborScript = {
+    param ($Root)
+    $ErrorActionPreference = 'Stop'
+    . (Join-Path $Root 'lib\NetworkDefense.ps1')
+    Get-LocalNeighborRows
+}
+
 $traceScript = {
     param ([string] $Destination)
 
@@ -99,7 +106,12 @@ $traceScript = {
         if (!$output.Trim() -and $errorOutput.Trim()) { return $errorOutput.Trim() }
         return $output.Trim()
     }
-    finally { $process.Dispose() }
+    finally {
+        ## Stop an in-flight trace if its runspace is stopped on shutdown.
+        try { if (!$process.HasExited) { $process.Kill() } }
+        catch { }
+        $process.Dispose()
+    }
 }
 
 function Start-Work {
@@ -194,7 +206,10 @@ function Add-Reading {
             Save-HistoryPoint $reading $state.DataPath
             if ($state.View -eq 'Archive') { Request-Archive }
         }
-        catch { Show-Notice "Could not save local history. $($_.Exception.Message)" }
+        catch {
+            Write-PulseError -Category History -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+            Show-Notice 'Could not save local history. Check that Pulse can write to its data folder.'
+        }
     }
     $state.Redraw = $true
 }
@@ -233,6 +248,10 @@ function Receive-Work {
                 if (!$stale) { Complete-TraceRoute ($results -join "`r`n") }
                 else { $state.Connectivity.TraceBusy = $false }
             }
+            'Neighbors' {
+                if ($state.View -eq 'Connectivity') { Complete-LocalNeighbors ([object[]] $results) }
+                else { $state.Connectivity.NeighborBusy = $false }
+            }
             'Operation' {
                 Show-Notice ($results -join ' ')
                 if ($state.View -eq $pending.View) { Request-Table }
@@ -240,7 +259,12 @@ function Receive-Work {
         }
     }
     catch {
-        $message = $_.Exception.GetBaseException().Message
+        $category = switch ($Kind) {
+            'Sample' { 'Sampling' } 'Table' { 'Snapshot' } 'Watch' { 'Monitoring' }
+            'Operation' { 'Operation' } 'Archive' { 'Archive' } 'Trace' { 'Trace' } 'Neighbors' { 'Snapshot' }
+            default { 'Interface' }
+        }
+        Write-PulseError -Category $category -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
         ## A failed Windows provider can leave an interrupted pipeline.
         ## Give the next request a fresh session instead of partial output.
         $space = $worker.Runspace
@@ -248,38 +272,42 @@ function Receive-Work {
         $space.Dispose()
         $state.Workers.Remove($Kind)
         if ($Kind -eq 'Sample') {
-            if ($state.SensorError -ne $message) { Show-Notice "Reading counters failed. $message" }
-            $state.SensorError = $message
+            if (!$state.SensorError) { Show-Notice 'Reading counters failed. Pulse will retry.' }
+            $state.SensorError = 'Counters unavailable; Pulse will retry.'
             Update-LiveStatus
         }
         elseif ($Kind -eq 'Table') {
             if (!$stale) {
                 $ui.RowCount.Text = 'Unavailable'
-                $ui.EmptyTable.Text = "$message  Press F5 to retry."
+                $ui.EmptyTable.Text = 'Windows could not load this view. Press F5 to retry.'
                 $ui.EmptyTable.Visibility = 'Visible'
             }
         }
         elseif ($Kind -eq 'Trace') {
-            Complete-TraceRoute "Trace route failed. $message"
+            if ($state.View -eq 'Connectivity') { Complete-TraceRoute 'Trace route failed or timed out. Try again.' }
         }
-        elseif ($Kind -eq 'Archive') { $state.ArchiveLabel.Text = "History unavailable. $message" }
-        else { Show-Notice "The request failed. $message" }
+        elseif ($Kind -eq 'Neighbors') {
+            if ($state.View -eq 'Connectivity') { Set-DiagnosticText 'Windows could not read the local neighbor cache.' }
+        }
+        elseif ($Kind -eq 'Archive') { $state.ArchiveLabel.Text = 'History unavailable. Try again.' }
+        else { Show-Notice 'The request failed. Try again or check the corresponding Windows tool.' }
     }
     finally {
         if ($Kind -eq 'Operation') { $ui.RowActions.IsEnabled = $true }
         if ($Kind -eq 'Trace') { $state.Connectivity.TraceBusy = $false }
+        if ($Kind -eq 'Neighbors') { $state.Connectivity.NeighborBusy = $false }
     }
 }
 
 function Update-Console {
     ## Called by the WPF timer. EndInvoke is only called after IsCompleted
     ## becomes true, so opening a slow page never blocks mouse clicks.
-    foreach ($kind in 'Sample', 'Table', 'Operation', 'Watch', 'Archive', 'Trace') { Receive-Work $kind }
+    foreach ($kind in 'Sample', 'Table', 'Operation', 'Watch', 'Archive', 'Trace', 'Neighbors') { Receive-Work $kind }
 
     ## A stopwatch keeps ticking forward even if the user sets the clock back.
     $now = $state.Clock.ElapsedMilliseconds
     if (!$state.Work.Sample -and ($state.SingleSample -or (!$state.Paused -and $now -ge $state.NextSample))) {
-        Start-Work 'Sample' $sampleScript @($appRoot, $state.ResetRates, $state.Settings.ExtraSensors)
+        Start-Work 'Sample' $sampleScript @($appRoot, $state.ResetRates, $state.Settings.ExtraSensors, $state.Settings.WatchDrive)
         $state.NextSample = $now + $state.Settings.Interval * 1000
         $state.ResetRates = $false
         $state.SingleSample = $false
@@ -311,6 +339,7 @@ function Update-Console {
     }
     Update-Connectivity
     Update-Maintenance
+    Update-GameDeadline
     if ($state.FilterAfter -and $now -ge $state.FilterAfter) { Set-RowFilter }
     if ($state.Redraw) { Update-Charts }
 }

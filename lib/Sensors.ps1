@@ -191,7 +191,18 @@ function Update-CoreGrid {
         return
     }
     $state.SensorHint.Text = "$($Latest.CpuName)  /  $($Latest.Cores.Count) logical processors  /  One minute of activity"
-    if ($state.CoreTiles.Count -ne $Latest.Cores.Count) {
+    ## A processor can change identity while the total count stays the same.
+    ## Rebuild its label and chart together so they never describe an old CPU.
+    $topologyChanged = $state.CoreTiles.Count -ne $Latest.Cores.Count
+    if (!$topologyChanged) {
+        for ($i = 0; $i -lt $Latest.Cores.Count; $i++) {
+            if ($state.CoreTiles[$i].Name -ne $Latest.Cores[$i].Name) {
+                $topologyChanged = $true
+                break
+            }
+        }
+    }
+    if ($topologyChanged) {
         $state.CoreGrid.Children.Clear()
         $state.CoreTiles = @()
         foreach ($core in $Latest.Cores) {
@@ -214,7 +225,7 @@ function Update-CoreGrid {
             $dock.Children.Add($canvas) | Out-Null
             $box.Child = $dock
             $state.CoreGrid.Children.Add($box) | Out-Null
-            $state.CoreTiles += @{ Value = $value; Canvas = $canvas }
+            $state.CoreTiles += @{ Name = $core.Name; Value = $value; Canvas = $canvas }
         }
         $state.CoreGrid.UpdateLayout()
     }
@@ -229,7 +240,14 @@ function Update-CoreGrid {
         $points = [Windows.Media.PointCollection]::new()
         $prior = $null
         foreach ($reading in $Samples) {
-            if (!$reading.Cores.Count -or $reading.Cores[$i].Name -ne $core.Name) { continue }
+            ## A missing or changed CPU breaks the line even for a short gap.
+            if ($reading.Cores.Count -le $i -or $reading.Cores[$i].Name -ne $core.Name -or
+                $null -eq $reading.Cores[$i].CpuPercent) {
+                Add-Trace $canvas $points $color $canvas.ActualHeight
+                $points = [Windows.Media.PointCollection]::new()
+                $prior = $null
+                continue
+            }
             if ($prior -and ($reading.Timestamp - $prior).TotalSeconds -gt 3 * $state.Settings.Interval) {
                 Add-Trace $canvas $points $color $canvas.ActualHeight
                 $points = [Windows.Media.PointCollection]::new()

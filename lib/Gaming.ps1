@@ -319,6 +319,7 @@ function Set-GameControls {
 
     $controls.Title.IsEnabled = $idle
     $controls.Target.IsEnabled = $idle
+    $controls.Duration.IsEnabled = $idle
     $controls.Review.IsEnabled = $idle
     $controls.Baseline.IsEnabled = !$game.Loading
     $controls.Record.IsEnabled = !$game.Loading -or $game.Active
@@ -339,7 +340,7 @@ function Set-GameControls {
         $controls.Record.Background = '#18463F'
         $controls.Record.BorderBrush = '#226958'
         $controls.Mark.Content = 'Mark'
-        $controls.RecorderState.Text = 'Save readings locally while you play. Pausing monitoring pauses sampling.'
+        $controls.RecorderState.Text = 'Save performance readings locally. Pausing monitoring pauses sampling.'
     }
     if ($game.Loading) { $controls.RecorderState.Text = 'Opening the saved session...' }
 }
@@ -374,7 +375,8 @@ function Open-GameRecording {
     }
     catch {
         $reader.Dispose()
-        Show-Notice "Could not open this recording. $($_.Exception.Message)"
+        Write-PulseError -Category Operation -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+        Show-Notice 'Could not open this recording. Check the file and try again.'
     }
 }
 
@@ -391,7 +393,8 @@ function Receive-GameRecording {
     catch {
         $game[$job.Key] = $null
         $game.Controls[$job.Key].SelectedIndex = 0
-        Show-Notice "Cannot open recording. $($_.Exception.GetBaseException().Message)"
+        Write-PulseError -Category Operation -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+        Show-Notice 'Could not open this recording. It may be invalid, too large, or unavailable.'
     }
     finally {
         $job.Reader.Dispose()
@@ -412,6 +415,8 @@ function Start-GameRecording {
     if (!$title) { $title = if ($target.Id) { $target.Name } else { 'Session' } }
     $filename = 'game-{0:yyyyMMdd-HHmmss}-{1}.csv' -f (Get-Date), [guid]::NewGuid().ToString('N').Substring(0, 8)
     $run = New-GameRun $title $target (Join-Path $game.Directory $filename)
+    $run.DurationMinutes = [int] $game.Controls.Duration.SelectedItem.Minutes
+    if ($run.DurationMinutes -gt 0) { $run.Elapsed = [Diagnostics.Stopwatch]::StartNew() }
     if ($target.Id -and !(Get-GameProcess $run)) {
         Show-Notice 'That app has closed or is unavailable. Open the app list to refresh it.'
         return
@@ -424,6 +429,17 @@ function Start-GameRecording {
     $game.Controls.Review.Items.Refresh()
     $game.Changing = $false
     Show-Gaming
+}
+
+function Update-GameDeadline {
+    ## Wall-clock duration continues while monitoring is paused. The normal
+    ## UI timer checks the deadline even when no new reading is available.
+    $run = $state.Gaming.Active
+    if ($run -and $run.Elapsed -and $run.Elapsed.Elapsed.TotalMinutes -ge $run.DurationMinutes) {
+        $hasSamples = $run.Samples.Count -gt 0
+        Complete-GameRecording
+        if ($hasSamples) { Show-Notice 'The timed performance recording has finished.' }
+    }
 }
 
 function Complete-GameRecording {
@@ -458,7 +474,10 @@ function Export-GameRecording {
         [IO.File]::Copy($run.Path, $dialog.FileName, $true)
         Show-Notice "Session CSV saved to $($dialog.FileName)"
     }
-    catch { Show-Notice "Cannot export session. $($_.Exception.Message)" }
+    catch {
+        Write-PulseError -Category Operation -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+        Show-Notice 'Cannot export the session. Check the destination and try again.'
+    }
 }
 
 function Update-GameReport {
@@ -603,11 +622,11 @@ function Update-Gaming {
             }
         }
         catch {
-            $message = $_.Exception.Message
+            Write-PulseError -Category Operation -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
             if ($game.Active.Writer) { try { $game.Active.Writer.Dispose() } catch { } }
             $game.Active = $null
             Set-GameControls
-            Show-Notice "Recording stopped. $message"
+            Show-Notice 'Recording stopped because the session could not be saved. Check the Pulse data folder.'
         }
     }
     if ($state.View -eq 'Gaming' -and !$game.Review) { Show-Gaming }
@@ -629,7 +648,7 @@ function Initialize-Gaming {
     $root = Import-Layout 'Gaming'
     $ui.Gaming.Children.Add($root) | Out-Null
     $controls = @{}
-    foreach ($name in 'Title','Target','Mark','Record','RecorderState','Review','Baseline','ExportRun',
+    foreach ($name in 'Title','Target','Duration','Mark','Record','RecorderState','Review','Baseline','ExportRun',
                       'Readouts','Trace','TraceTitle','Legend','Timeline','SeekRow','CursorTime','Seek',
                       'NextMark','TraceHint','Count','ReportName','Plans','Clues','Report') {
         $controls[$name] = $root.FindName($name)
@@ -686,6 +705,14 @@ function Initialize-Gaming {
 
     $controls.Target.ItemsSource = @($game.System)
     $controls.Target.SelectedIndex = 0
+    $controls.Duration.ItemsSource = @(
+        [pscustomobject] @{ Label = 'Manually'; Minutes = 0 }
+        [pscustomobject] @{ Label = '5 minutes'; Minutes = 5 }
+        [pscustomobject] @{ Label = '15 minutes'; Minutes = 15 }
+        [pscustomobject] @{ Label = '30 minutes'; Minutes = 30 }
+        [pscustomobject] @{ Label = '60 minutes'; Minutes = 60 }
+    )
+    $controls.Duration.SelectedIndex = 0
     $controls.Target.Add_DropDownOpened({ Set-GameTargets })
     $controls.Trace.ItemsSource = @($gameTraces.Keys)
     $controls.Trace.SelectedIndex = 0
@@ -710,7 +737,10 @@ function Initialize-Gaming {
             if ($state.Gaming.Active) { Complete-GameRecording }
             else { Start-GameRecording }
         }
-        catch { Show-Notice "Recording error. $($_.Exception.Message)" }
+        catch {
+            Write-PulseError -Category Operation -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+            Show-Notice 'Recording could not be started or stopped. Check the Pulse data folder and try again.'
+        }
     })
     $controls.Mark.Add_Click({
         if ($state.Gaming.Active) {

@@ -276,7 +276,7 @@ function Get-DeviceProbes {
 }
 
 function Get-SystemSample {
-    param ([bool] $ExtraSensors = $true)
+    param ([bool] $ExtraSensors = $true, [string] $WatchDrive = '')
     $state = $script:SensorState
     if (-not $state.Previous) {
         ## The first reading supplies a baseline. Gather names while the
@@ -324,6 +324,9 @@ function Get-SystemSample {
         SystemDriveUsedGB  = $null
         SystemDriveTotalGB = $null
         SystemDrivePercent = $null
+        WatchDrive         = if ($WatchDrive) { $WatchDrive } else { $env:SystemDrive }
+        WatchDriveFreeGB   = $null
+        WatchDriveFreePercent = $null
         DiskReadMBps       = $null
         DiskWriteMBps      = $null
         DownloadMbps       = $null
@@ -458,6 +461,19 @@ function Get-SystemSample {
     catch {
         ## Leave the system drive blank when its capacity is unavailable.
     }
+
+    ## Only fixed local volumes are watched. Missing or inaccessible drives
+    ## stay unavailable; do not turn an unknown value into a zero-space alert.
+    try {
+        if ($sample.WatchDrive -notmatch '^[A-Za-z]:$') { throw 'Invalid drive letter.' }
+        $watched = [System.IO.DriveInfo]::new($sample.WatchDrive)
+        if ($watched.DriveType -ne [IO.DriveType]::Fixed -or !$watched.IsReady) { throw 'Drive unavailable.' }
+        $total = $watched.TotalSize
+        if ($total -le 0) { throw 'Drive capacity unavailable.' }
+        $sample.WatchDriveFreeGB = [math]::Round($watched.TotalFreeSpace / 1GB, 2)
+        $sample.WatchDriveFreePercent = [math]::Round(100 * $watched.TotalFreeSpace / $total, 1)
+    }
+    catch { }
 
     ## CPU seconds can advance on several cores at once. Normalize to the
     ## whole computer so a single busy thread is only one share of the CPU.

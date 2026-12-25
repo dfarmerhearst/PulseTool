@@ -340,7 +340,11 @@ function Test-MaintenanceBusy {
 }
 
 function Start-MaintenanceWork {
-    param ($Operation, $Path, $Selection, [switch] $Confirmed, [switch] $Drill, [switch] $Back)
+    param (
+        [ValidateSet('Map', 'Duplicates', 'Preview', 'Recycle', 'Verify', 'Create', 'Restore')]
+        [string] $Operation,
+        $Path, $Selection, [switch] $Confirmed, [switch] $Drill, [switch] $Back
+    )
 
     $m = $state.Maintenance
     if ($m.Pending) { return }
@@ -377,9 +381,10 @@ function Start-MaintenanceWork {
         }
     }
     catch {
+        if (!$SelfTest) { Write-PulseError -Category Operation -Exception $_.Exception -Directory $state.DataPath }
         $m.Worker.Dispose()
         $m.Pending = $null
-        $m.Status.Text = $_.Exception.Message
+        $m.Status.Text = 'Could not start the maintenance request. Try again.'
     }
 }
 
@@ -418,7 +423,14 @@ function Update-Maintenance {
         Show-MaintenanceReport $output[0]
     }
     catch {
-        $m.Status.Text = $_.Exception.GetBaseException().Message
+        if (!$SelfTest) { Write-PulseError -Category Operation -Exception $_.Exception -Directory $state.DataPath }
+        $m.Status.Text = switch ($m.Operation) {
+            { $_ -in 'Map', 'Duplicates' } { 'Could not inspect the folder. Check that it is a local, accessible folder and try again.' }
+            'Preview' { 'Could not read the local Temp folder. Check access and try again.' }
+            'Recycle' { 'The file could not be recycled. Refresh the preview and check the selection.' }
+            'Verify' { 'The Windows file check could not finish. Check administrator access and try again.' }
+            default { 'The maintenance request could not finish. Try again.' }
+        }
         if ($m.Operation -in 'Restore', 'Create') { $m.Status.Text += ' Check administrator access and System Protection.' }
     }
     finally {
@@ -707,7 +719,10 @@ function Invoke-MaintenanceChoice {
         $answer = [Windows.MessageBox]::Show($window, $prompt, 'Confirm maintenance', 'YesNo', 'Warning', 'No')
         if ($answer -eq 'Yes') { Start-MaintenanceWork $operation -Selection $row -Confirmed }
     }
-    catch { $m.Status.Text = $_.Exception.GetBaseException().Message }
+    catch {
+        if (!$SelfTest) { Write-PulseError -Category Operation -Exception $_.Exception -Directory $state.DataPath }
+        $m.Status.Text = 'The maintenance request could not be started. Check the selection and try again.'
+    }
 }
 
 function Show-Maintenance {

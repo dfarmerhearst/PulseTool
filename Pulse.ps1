@@ -16,12 +16,24 @@ if ($env:OS -ne 'Windows_NT') { throw 'Pulse uses Windows desktop APIs. Run it o
 if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
     throw 'WPF needs a single-threaded apartment. Start Pulse.cmd sets that option for you.'
 }
+if ($SelfTest -and $PreviewDirectory -and !(Test-Path -LiteralPath $PreviewDirectory -PathType Container)) {
+    throw 'Choose an existing directory for screenshots.'
+}
+
+## UI scheduling and window sizing values are kept together so their units
+## and purpose are clear when adjusting responsiveness on smaller displays.
+$filterDelayMilliseconds = 160
+$uiTimerMilliseconds = 120
+$workAreaMargin = 30
+$compactWorkAreaWidth = 1010
+$compactWorkAreaHeight = 680
 
 ## 1. Load the desktop toolkit and our own helper functions.
 ## Dot-sourcing (the dot followed by a space) makes the functions in each
 ## file available here. PSScriptRoot is the folder containing this script.
 Add-Type -AssemblyName WindowsBase, PresentationCore, PresentationFramework
 $appRoot = $PSScriptRoot
+. "$appRoot\lib\Logging.ps1"
 . "$appRoot\lib\Charts.ps1"
 . "$appRoot\lib\Dashboard.ps1"
 . "$appRoot\lib\Navigation.ps1"
@@ -34,6 +46,8 @@ $appRoot = $PSScriptRoot
 . "$appRoot\lib\History.ps1"
 . "$appRoot\lib\Gaming.ps1"
 . "$appRoot\lib\NetworkDefense.ps1"
+. "$appRoot\lib\SavedTargets.ps1"
+. "$appRoot\lib\Support.ps1"
 . "$appRoot\lib\Maintenance.ps1"
 . "$appRoot\lib\Learn.ps1"
 
@@ -60,7 +74,11 @@ Read-Preferences
 
 ## 3. Read the window layout and index each named control. For example,
 ## $ui.Refresh is the refresh button in ui\Shell.xaml.
-$window = Import-Layout 'Shell'
+try { $window = Import-Layout 'Shell' }
+catch {
+    Write-PulseError -Category Startup -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+    throw 'Could not load the Pulse window layout. Check that the app files are present and readable.'
+}
 $ui = @{}
 $layout = Get-Content -LiteralPath "$appRoot\ui\Shell.xaml" -Raw
 foreach ($match in [regex]::Matches($layout, 'x:Name="(\w+)"')) {
@@ -69,14 +87,16 @@ foreach ($match in [regex]::Matches($layout, 'x:Name="(\w+)"')) {
     if ($control) { $ui[$name] = $control }
 }
 
+## Show a message in the window's notice banner. Returns no value.
 function Show-Notice {
-    param ($Message)
+    param ([string] $Message)
 
     $ui.NoticeText.Text = $Message
     $ui.NoticeText.ToolTip = $Message
     $ui.Notice.Visibility = 'Visible'
 }
 
+## Request a fresh sample or reload the current snapshot. Returns no value.
 function Request-Refresh {
     if ($state.View -in $liveViews) {
         ## While paused, F5 takes a single fresh measurement.
@@ -87,6 +107,7 @@ function Request-Refresh {
     elseif ($pages[$state.View].Count -gt 2) { Request-Table }
 }
 
+## Pause or resume sampling and update the related controls. Returns no value.
 function Switch-Monitoring {
     $state.Paused = !$state.Paused
     $state.HighSince = $state.LastPower = $null
@@ -137,6 +158,7 @@ $window.Add_Closing({
 })
 $ui.Dismiss.Add_Click({ $ui.Notice.Visibility = 'Collapsed' })
 $ui.Learn.Add_Click({ Show-Lesson $state.View })
+$ui.SupportSnapshot.Add_Click({ Show-SupportSnapshot })
 $ui.HudButton.Add_Click({ Switch-Hud })
 $ui.FullButton.Add_Click({ Switch-FullScreen })
 $ui.TrayButton.Add_Click({
@@ -152,7 +174,7 @@ $ui.Table.Add_SelectionChanged({ Show-Selection })
 $ui.Search.Add_TextChanged({
     $ui.SearchHint.Visibility = if ($ui.Search.Text) { 'Collapsed' } else { 'Visible' }
     ## Wait for a brief break in typing before filtering a long table.
-    if ($state.Rows.Count) { $state.FilterAfter = $state.Clock.ElapsedMilliseconds + 160 }
+    if ($state.Rows.Count) { $state.FilterAfter = $state.Clock.ElapsedMilliseconds + $filterDelayMilliseconds }
 })
 $window.Add_PreviewKeyDown({
     param ($sender, $eventArgs)
@@ -193,9 +215,11 @@ $ui.Performance.Add_SizeChanged({ $state.Redraw = $true })
 ## 5. A standard account can use the dashboard. Elevation is optional and
 ## explicitly starts a separate process through the Windows UAC prompt.
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$principal = [Security.Principal.WindowsPrincipal]::new($identity)
-$isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-$identity.Dispose()
+try {
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+finally { $identity.Dispose() }
 if ($isAdmin) {
     $ui.AccessLevel.Text = 'Administrator'
     $ui.AccessHint.Text = 'Elevated session'
@@ -209,7 +233,10 @@ else {
             $arguments = '-NoLogo -NoProfile -STA -ExecutionPolicy RemoteSigned -File "' + $appRoot + '\Pulse.ps1"'
             Start-Process -FilePath $shell -ArgumentList $arguments -Verb RunAs -WindowStyle Hidden
         }
-        catch { Show-Notice "The administrator window did not open. $($_.Exception.Message)" }
+        catch {
+            Write-PulseError -Category Operation -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+            Show-Notice 'The administrator window did not open. Check the Windows permission prompt and try again.'
+        }
     })
 }
 
@@ -227,10 +254,13 @@ Set-Preferences
 Show-Page 'Overview'
 if ($state.StartupNotice) { Show-Notice $state.StartupNotice }
 $timer = [Windows.Threading.DispatcherTimer]::new()
-$timer.Interval = [TimeSpan]::FromMilliseconds(120)
+$timer.Interval = [TimeSpan]::FromMilliseconds($uiTimerMilliseconds)
 $timer.Add_Tick({
     try { Update-Console }
-    catch { Show-Notice "Unable to update the window. $($_.Exception.Message)" }
+    catch {
+        Write-PulseError -Category Interface -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+        Show-Notice 'Unable to update the window. Try refreshing or restarting Pulse.'
+    }
 })
 
 try {
@@ -240,11 +270,14 @@ try {
     }
     else {
         try { Initialize-Desktop }
-        catch { Show-Notice "Tray integration is unavailable. $($_.Exception.Message)" }
+        catch {
+            Write-PulseError -Category Startup -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+            Show-Notice 'Tray integration is unavailable. Pulse can still run in a window.'
+        }
         $area = [Windows.SystemParameters]::WorkArea
-        $window.Width = [math]::Min($window.Width, $area.Width - 30)
-        $window.Height = [math]::Min($window.Height, $area.Height - 30)
-        if ($area.Width -lt 1010 -or $area.Height -lt 680) { $window.WindowState = 'Maximized' }
+        $window.Width = [math]::Max($window.MinWidth, [math]::Min($window.Width, $area.Width - $workAreaMargin))
+        $window.Height = [math]::Max($window.MinHeight, [math]::Min($window.Height, $area.Height - $workAreaMargin))
+        if ($area.Width -lt $compactWorkAreaWidth -or $area.Height -lt $compactWorkAreaHeight) { $window.WindowState = 'Maximized' }
         $timer.Start()
         $window.ShowDialog() | Out-Null
     }

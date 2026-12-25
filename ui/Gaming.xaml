@@ -78,6 +78,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -92,13 +93,17 @@
                              Foreground="#E2EAF6" BorderThickness="0" CaretBrush="White" ToolTip="Leave blank for a timestamped session"/>
                 </Border>
                 <ComboBox x:Name="Target" Grid.Row="1" Grid.Column="1" Margin="0,0,10,0" DisplayMemberPath="Label"
-                          ToolTip="Open this list after launching the game. Pulse follows one process ID and start time."/>
+                          ToolTip="Open this list after launching the application. Pulse follows one process ID and start time."/>
                 <Button x:Name="Mark" Grid.Row="1" Grid.Column="2" Content="Mark" IsEnabled="False" Margin="0,0,9,0"
                         ToolTip="Flag the next reading so you can jump back to this moment"/>
                 <Button x:Name="Record" Grid.Row="1" Grid.Column="3" Content="Start recording" Background="#18463F"
                         Foreground="#88F2CF" BorderBrush="#226958" FontWeight="SemiBold" MinWidth="140"/>
-                <TextBlock x:Name="RecorderState" Grid.Row="2" Grid.ColumnSpan="4" Margin="0,9,0,0"
-                           Style="{DynamicResource Caption}" Text="Save readings locally while you play. Pausing monitoring pauses sampling."/>
+                <StackPanel Grid.Row="2" Grid.ColumnSpan="4" Orientation="Horizontal" Margin="0,9,0,0">
+                    <TextBlock Text="Stop after" Style="{DynamicResource Caption}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <ComboBox x:Name="Duration" Width="160" DisplayMemberPath="Label" ToolTip="A timed recording stops even if monitoring is paused."/>
+                </StackPanel>
+                <TextBlock x:Name="RecorderState" Grid.Row="3" Grid.ColumnSpan="4" Margin="0,9,0,0"
+                           Style="{DynamicResource Caption}" Text="Save performance readings locally. Pausing monitoring pauses sampling."/>
             </Grid>
         </Border>
         <Grid Margin="0,14,0,14">
@@ -131,7 +136,7 @@
                     <Slider x:Name="Seek" IsSnapToTickEnabled="True" TickFrequency="1" Minimum="0" VerticalAlignment="Center"/>
                 </DockPanel>
                 <TextBlock x:Name="TraceHint" Style="{DynamicResource Caption}"
-                           Text="Hover to inspect load changes. Sampling can miss brief stalls and does not measure FPS."/>
+                           Text="Hover to inspect load changes. Sampling can miss brief stalls."/>
             </StackPanel>
         </Border>
 
@@ -148,7 +153,7 @@
                 </Border>
                 <Grid x:Name="Report"/>
                 <TextBlock Style="{DynamicResource Caption}" TextWrapping="Wrap" Margin="0,9,0,0"
-                           Text="Delta is this average minus the comparison average. Match scenes and graphics settings before comparing power plans. Power readings cover the GPU only."/>
+                           Text="Delta is this average minus the comparison average. Use a similar workload when comparing sessions. Power readings cover the GPU only."/>
             </StackPanel>
         </Border>
     </StackPanel>

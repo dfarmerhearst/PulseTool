@@ -34,7 +34,7 @@ function Save-HistoryPoint {
 }
 
 function Read-HistoryPoints {
-    param ($Directory, [int] $Hours)
+    param ($Directory, [ValidateRange(1, 720)] [int] $Hours)
 
     ## Read a maximum of one point per chart interval, preserving long
     ## gaps such as a shutdown. Keep the most recent point in each interval.
@@ -61,7 +61,14 @@ function Read-HistoryPoints {
         $local = [datetime]::new([long] $fields[0], [DateTimeKind]::Utc).ToLocalTime()
         $item = [ordered] @{ Timestamp = $local }
         for ($i = 0; $i -lt $archiveFields.Count; $i++) {
-            $item[$archiveFields[$i]] = if ($fields[$i + 1] -match '^\d+(\.\d+)?$') { [double] $fields[$i + 1] }
+            ## Written numbers use invariant culture. Treat malformed,
+            ## nonfinite and oversized input as missing rather than failing
+            ## the entire archive or implying an actual zero.
+            $number = 0.0
+            $valid = [double]::TryParse($fields[$i + 1], [Globalization.NumberStyles]::Float,
+                [Globalization.CultureInfo]::InvariantCulture, [ref] $number)
+            $item[$archiveFields[$i]] = if ($valid -and ![double]::IsNaN($number) -and
+                ![double]::IsInfinity($number) -and [math]::Abs($number) -le 1000000000) { $number }
         }
         [pscustomobject] $item
     }

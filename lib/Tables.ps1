@@ -1,5 +1,13 @@
 ## One reusable table displays the inventory pages. Rows are ordinary
 ## PowerShell objects. A property starting with _ is internal bookkeeping.
+## Keep provider errors out of on-screen notices; some include private paths.
+function Show-TableError {
+    param ([System.Exception] $Exception, [string] $Message)
+
+    if (!$SelfTest) { Write-PulseError -Category Operation -Exception $Exception -Directory $state.DataPath }
+    Show-Notice $Message
+}
+
 function Get-VisibleColumns {
     param ($Row)
 
@@ -135,7 +143,7 @@ function Show-Selection {
             [Windows.Clipboard]::SetText($ui.SelectionDetails.Text)
             $this.Content = 'Copied'
         }
-        catch { Show-Notice "Clipboard unavailable. $($_.Exception.Message)" }
+        catch { Show-TableError $_.Exception 'Clipboard unavailable. Try again.' }
     })
     $ui.RowActions.Children.Add($copy) | Out-Null
     if ($state.View -eq 'Health' -and $row._Page) {
@@ -241,13 +249,17 @@ function Add-QueueLink {
             $arguments = '"' + $library + '",PrintUIEntry /o /n "' + $name + '"'
             Start-Process -FilePath $program -ArgumentList $arguments
         }
-        catch { Show-Notice $_.Exception.Message }
+        catch { Show-TableError $_.Exception 'Could not open the local print queue. Check the printer and try again.' }
     })
     $ui.RowActions.Children.Add($queue) | Out-Null
 }
 
 function Confirm-Operation {
-    param ($Action, $Label)
+    param (
+        [ValidateSet('CloseWindow', 'StartService', 'StopService', 'RestartService', 'RunTask', 'EnableTask', 'DisableTask', 'ActivatePlan')]
+        [string] $Action,
+        [string] $Label
+    )
 
     $row = $ui.Table.SelectedItem
     if (!$row -or $state.Work.Operation) { return }
@@ -281,7 +293,7 @@ function Confirm-Operation {
         $ui.RowActions.IsEnabled = $false
         Show-Notice "Waiting for Windows to finish the request for $target..."
     }
-    catch { Show-Notice $_.Exception.Message }
+    catch { Show-TableError $_.Exception 'Could not start the selected action. Refresh and try again.' }
 }
 
 function ConvertTo-ReportRow {
@@ -327,5 +339,5 @@ function Export-Report {
             Export-Csv -LiteralPath $dialog.FileName -NoTypeInformation -Encoding $encoding -ErrorAction Stop
         Show-Notice "Saved $($data.Count) readings or rows in $($dialog.FileName)"
     }
-    catch { Show-Notice "Could not save the report. $($_.Exception.Message)" }
+    catch { Show-TableError $_.Exception 'Could not save the report. Check the destination and try again.' }
 }

@@ -19,6 +19,7 @@ $signals = @{
     SystemDrivePercent = @('Drive', '#FFC478', '%')
 }
 
+## Format a measured value and unit; return a dash when no value exists.
 function Format-Reading {
     param ($Value, $Unit = '', $Format = '0.#')
 
@@ -27,10 +28,12 @@ function Format-Reading {
     return $Value.ToString($Format) + $Unit
 }
 
+## Add a colored label for each registered field to a WPF panel.
 function Add-ChartLegend {
     param ($Panel, [string[]] $Fields)
 
     foreach ($field in $Fields) {
+        if (!$signals.ContainsKey($field)) { throw "Unknown chart field: $field" }
         $dot = [Windows.Shapes.Ellipse]::new()
         $dot.Width = $dot.Height = 8
         $dot.Fill = $signals[$field][1]
@@ -43,6 +46,7 @@ function Add-ChartLegend {
     }
 }
 
+## Update the card's value, subtitle, and animated percentage ring.
 function Set-GaugeValue {
     param ($Card, $Percent, $Subtitle)
 
@@ -60,7 +64,8 @@ function Set-GaugeValue {
     $ring.StrokeDashOffset = $circle * (1 - [double] $Percent / 100)
     $ring.Visibility = if ($Percent -gt 0) { 'Visible' } else { 'Hidden' }
     if ($Percent -gt 0 -and [Windows.SystemParameters]::ClientAreaAnimation) {
-        $duration = [Windows.Duration]::new([TimeSpan]::FromMilliseconds(380))
+        $gaugeAnimationMilliseconds = 380
+        $duration = [Windows.Duration]::new([TimeSpan]::FromMilliseconds($gaugeAnimationMilliseconds))
         $animation = [Windows.Media.Animation.DoubleAnimation]::new($from, $ring.StrokeDashOffset, $duration)
         $animation.DecelerationRatio = 0.7
         $animation.FillBehavior = 'Stop'
@@ -68,6 +73,7 @@ function Set-GaugeValue {
     }
 }
 
+## Draw one positioned text label on a chart canvas.
 function Add-AxisLabel {
     param ($Canvas, $Text, $X, $Y, $Width = 45, $Align = 'Left')
 
@@ -79,6 +85,7 @@ function Add-AxisLabel {
     $Canvas.Children.Add($label) | Out-Null
 }
 
+## Draw one contiguous series of points with a filled baseline and marker.
 function Add-Trace {
     param ($Canvas, $Points, $Color, $Baseline)
 
@@ -88,11 +95,13 @@ function Add-Trace {
     ## are invisible. Only the measured points get a solid line between them.
     $geometry = [Windows.Media.StreamGeometry]::new()
     $pen = $geometry.Open()
-    $pen.BeginFigure([Windows.Point]::new($Points[0].X, $Baseline), $true, $false)
-    $pen.LineTo($Points[0], $false, $false)
-    $pen.PolyLineTo($Points, $true, $true)
-    $pen.LineTo([Windows.Point]::new($Points[-1].X, $Baseline), $false, $false)
-    $pen.Close()
+    try {
+        $pen.BeginFigure([Windows.Point]::new($Points[0].X, $Baseline), $true, $false)
+        $pen.LineTo($Points[0], $false, $false)
+        $pen.PolyLineTo($Points, $true, $true)
+        $pen.LineTo([Windows.Point]::new($Points[-1].X, $Baseline), $false, $false)
+    }
+    finally { $pen.Close() }
     $geometry.Freeze()
 
     $path = [Windows.Shapes.Path]::new()
@@ -114,18 +123,39 @@ function Add-Trace {
     $Canvas.Children.Add($marker) | Out-Null
 }
 
+## Return a compact time-axis label for an age in seconds.
+function Format-ChartAge {
+    param ([double] $Seconds)
+
+    if ($Seconds -ge 86400) { return '-' + ($Seconds / 86400).ToString('0.#') + 'd' }
+    if ($Seconds -ge 3600) { return '-' + ($Seconds / 3600).ToString('0.#') + 'h' }
+    if ($Seconds -ge 90) { return '-' + ($Seconds / 60).ToString('0.#') + 'm' }
+    return '-' + $Seconds.ToString('0') + 's'
+}
+
+## Render timestamped samples for the requested fields and store hover data.
+## Missing readings and gaps longer than GapSeconds break the trace.
 function Show-Chart {
     param ($Canvas, [string[]] $Fields, [object[]] $Samples,
-           [double] $WindowSeconds = $state.Range,
-           [double] $GapSeconds = [math]::Max(6.0, 3.0 * $state.Settings.Interval))
+           [ValidateRange(0.001, 31536000)] [double] $WindowSeconds = $state.Range,
+           [ValidateRange(0.001, 31536000)] [double] $GapSeconds = [math]::Max(6.0, 3.0 * $state.Settings.Interval))
 
     $Canvas.Children.Clear()
     $Canvas.Tag = $null
+    $Canvas.ToolTip = $null
+    if (!$Fields.Count) { throw 'A chart needs at least one field.' }
+    foreach ($field in $Fields) {
+        if (!$signals.ContainsKey($field)) { throw "Unknown chart field: $field" }
+    }
     $left = 40
     $top = 10
-    $width = $Canvas.ActualWidth - $left - 7
-    $height = $Canvas.ActualHeight - $top - 27
-    if ($width -lt 65 -or $height -lt 20 -or !$Samples.Count) { return }
+    $rightPadding = 7
+    $bottomPadding = 27
+    $minimumChartWidth = 65
+    $minimumChartHeight = 20
+    $width = $Canvas.ActualWidth - $left - $rightPadding
+    $height = $Canvas.ActualHeight - $top - $bottomPadding
+    if ($width -lt $minimumChartWidth -or $height -lt $minimumChartHeight -or !$Samples.Count) { return }
 
     ## Use real timestamps, including when a query is slow. Expand the
     ## horizontal scale as data arrives, up to the chosen time window.
@@ -135,10 +165,13 @@ function Show-Chart {
     $unit = $signals[$Fields[0]][2]
     $peak = 0.0
     $readingsFound = $false
-    foreach ($sample in $Samples) {
+    :readingSearch foreach ($sample in $Samples) {
         foreach ($field in $Fields) {
             if ($null -ne $sample.$field) {
                 $readingsFound = $true
+                ## Percent charts have a fixed scale, so the first value is
+                ## enough to know there is something to draw.
+                if ($unit -eq '%') { break readingSearch }
                 if ($sample.$field -gt $peak) { $peak = $sample.$field }
             }
         }
@@ -177,11 +210,7 @@ function Show-Chart {
     for ($i = 0; $i -le $ticks; $i++) {
         $x = $left + $width * $i / $ticks
         $age = $seconds * (1 - $i / $ticks)
-        $caption = if ($i -eq $ticks) { 'Latest' }
-                   elseif ($age -ge 86400) { '-' + ($age / 86400).ToString('0.#') + 'd' }
-                   elseif ($age -ge 3600) { '-' + ($age / 3600).ToString('0.#') + 'h' }
-                   elseif ($age -ge 90) { '-' + ($age / 60).ToString('0.#') + 'm' }
-                   else { '-' + $age.ToString('0') + 's' }
+        $caption = if ($i -eq $ticks) { 'Latest' } else { Format-ChartAge $age }
         if ($i -eq $ticks) {
             Add-AxisLabel $Canvas $caption ($x - 40) ($top + $height + 8) 42 'Right'
         }
@@ -216,6 +245,29 @@ function Show-Chart {
     }
 }
 
+## Find the sample nearest a timestamp. Samples must be in timestamp order;
+## an exact tie chooses the later sample. Return null when there are none.
+## Keeping this search independent of WPF lets the hover behavior be checked
+## with ordinary sample objects as well as a live chart.
+function Find-NearestChartSample {
+    param ([object[]] $Samples, [datetime] $Target)
+
+    if (!$Samples.Count) { return $null }
+    $low = 0
+    $high = $Samples.Count - 1
+    while ($low -lt $high) {
+        $middle = [int] [math]::Floor(($low + $high) / 2)
+        if ($Samples[$middle].Timestamp -lt $Target) { $low = $middle + 1 }
+        else { $high = $middle }
+    }
+    $match = $Samples[$low]
+    if ($low -gt 0 -and ($match.Timestamp - $Target) -gt ($Target - $Samples[$low - 1].Timestamp)) {
+        $match = $Samples[$low - 1]
+    }
+    return $match
+}
+
+## Attach a hover handler that maps the mouse position to a sample timestamp.
 function Enable-ChartInspection {
     param ($Canvas)
 
@@ -229,19 +281,9 @@ function Enable-ChartInspection {
         $position = ($eventArgs.GetPosition($sender).X - $chart.Left) / $chart.Width
         $target = $chart.Samples[-1].Timestamp.AddSeconds(($position - 1) * $chart.Seconds)
 
-        ## On hover find the closest sample. Use a binary search so even
-        ## fifteen minutes of readings are quick to inspect with the mouse.
-        $low = 0
-        $high = $chart.Samples.Count - 1
-        while ($low -lt $high) {
-            $mid = [int] [math]::Floor(($low + $high) / 2)
-            if ($chart.Samples[$mid].Timestamp -lt $target) { $low = $mid + 1 }
-            else { $high = $mid }
-        }
-        $match = $chart.Samples[$low]
-        if ($low -gt 0 -and ($match.Timestamp - $target) -gt ($target - $chart.Samples[$low - 1].Timestamp)) {
-            $match = $chart.Samples[$low - 1]
-        }
+        ## The chart stores samples in timestamp order, so a binary search
+        ## stays responsive even after fifteen minutes of readings.
+        $match = Find-NearestChartSample $chart.Samples $target
         $lines = @($match.Timestamp.ToString('MMM d   HH:mm:ss'))
         foreach ($field in $chart.Fields) {
             $lines += $signals[$field][0] + '   ' + (Format-Reading $match.$field $signals[$field][2] '0.##')

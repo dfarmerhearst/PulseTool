@@ -41,15 +41,7 @@
     </Border>
     <Border Grid.Row="2" Style="{DynamicResource Card}" Padding="16,12">
         <DockPanel>
-            <DockPanel DockPanel.Dock="Top">
-                <Button x:Name="Monitor" DockPanel.Dock="Right" Content="Start ping" MinWidth="92" Padding="10,6"
-                        ToolTip="Resolve one host and ping one IP every 3 seconds while this page is open"/>
-                <Button x:Name="Resolve" DockPanel.Dock="Right" Content="Resolve DNS" Padding="10,6" Margin="8,0"
-                        ToolTip="Look up the addresses of one DNS name"/>
-                <Button x:Name="Trace" DockPanel.Dock="Right" Content="Trace route" Padding="10,6" Margin="8,0"
-                        ToolTip="Trace one entered destination, with a 12-hop limit"/>
-                <Button x:Name="Neighbors" DockPanel.Dock="Right" Content="Local neighbors" Padding="10,6" Margin="8,0"
-                        ToolTip="Show entries already present in this PC's Windows neighbor cache"/>
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
                 <TextBlock Text="Latency" Style="{DynamicResource Heading}" Margin="0,0,16,0"/>
                 <Border CornerRadius="7" Background="#111B2A" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="10,5">
                     <Grid>
@@ -60,6 +52,22 @@
                     </Grid>
                 </Border>
             </DockPanel>
+            <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                <TextBlock Text="Saved destinations" Style="{DynamicResource Caption}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <ComboBox x:Name="SavedTargets" Width="180" Margin="0,0,8,0" ToolTip="Select a saved destination to put it in the host field"/>
+                <Button x:Name="SaveTarget" Content="Save entered host" Padding="8,4" Margin="0,0,8,4"/>
+                <Button x:Name="RemoveTarget" Content="Remove selected" Padding="8,4" Margin="0,0,8,4"/>
+            </WrapPanel>
+            <WrapPanel DockPanel.Dock="Top">
+                <Button x:Name="Monitor" Content="Start ping" MinWidth="92" Padding="10,6" Margin="0,0,8,4"
+                        ToolTip="Resolve one host and ping one IP every 3 seconds while this page is open"/>
+                <Button x:Name="Resolve" Content="Resolve DNS" Padding="10,6" Margin="0,0,8,4"
+                        ToolTip="Look up the addresses of one DNS name"/>
+                <Button x:Name="Trace" Content="Trace route" Padding="10,6" Margin="0,0,8,4"
+                        ToolTip="Trace one entered destination, with a 12-hop limit"/>
+                <Button x:Name="Neighbors" Content="Local neighbors" Padding="10,6" Margin="0,0,8,4"
+                        ToolTip="Show entries already present in this PC's Windows neighbor cache"/>
+            </WrapPanel>
             <TextBox x:Name="Diagnostic" DockPanel.Dock="Top" Margin="0,8,0,3"
                      Height="72" Padding="4" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
                      Background="Transparent" Foreground="#9AABC3" BorderBrush="{DynamicResource Line}"

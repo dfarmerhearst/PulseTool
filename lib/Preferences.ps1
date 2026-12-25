@@ -14,6 +14,8 @@ $defaultSettings = [ordered] @{
     CpuSeconds = 300
     MemoryLimit = 90
     DiskFree = 10
+    DiskUnit = 'Percent'
+    WatchDrive = ''
     GpuLimit = 85
     CrashLimit = 3
     SignInLimit = 10
@@ -30,7 +32,7 @@ $defaultSettings = [ordered] @{
 }
 $numericSettings = @{
     Interval = @(1,10); Opacity = @(55,100); CpuLimit = @(1,100)
-    CpuSeconds = @(1,3600); MemoryLimit = @(1,100); DiskFree = @(1,99)
+    CpuSeconds = @(1,3600); MemoryLimit = @(1,100)
     GpuLimit = @(1,125); CrashLimit = @(2,100)
     SignInLimit = @(1,100)
 }
@@ -44,22 +46,63 @@ function ConvertTo-Preferences {
         if ($numericSettings[$key]) {
             $min, $max = $numericSettings[$key]
             if ("$value" -notmatch '^\d{1,4}$' -or [int] $value -lt $min -or [int] $value -gt $max) {
-                throw "$key must be a whole number from $min to $max."
+                throw [ArgumentException]::new("$key must be a whole number from $min to $max.")
             }
             $value = [int] $value
         }
+        elseif ($key -eq 'DiskUnit') {
+            if ($value -isnot [string] -or $value -notin 'Percent', 'GB') { throw [ArgumentException]::new('Choose Percent or GB for disk alerts.') }
+            $value = if ($value -eq 'GB') { 'GB' } else { 'Percent' }
+        }
+        elseif ($key -eq 'DiskFree') {
+            $number = 0.0
+            $numericValue = $value -is [ValueType] -and $value -isnot [bool]
+            if ($numericValue) {
+                try { $number = [double] $value } catch { throw [ArgumentException]::new('Enter a valid disk alert threshold.') }
+            }
+            elseif (![double]::TryParse([string] $value, [Globalization.NumberStyles]::Float,
+                [Globalization.CultureInfo]::CurrentCulture, [ref] $number) -and
+                ![double]::TryParse([string] $value, [Globalization.NumberStyles]::Float,
+                [Globalization.CultureInfo]::InvariantCulture, [ref] $number)) {
+                throw [ArgumentException]::new('Enter a valid disk alert threshold.')
+            }
+            if ([double]::IsNaN($number) -or [double]::IsInfinity($number)) { throw [ArgumentException]::new('Enter a valid disk alert threshold.') }
+            $value = $number
+        }
         elseif ($key -eq 'Service') {
             $value = ([string] $value).Trim()
-            if ($value -notmatch '^[\w .@$()-]{0,128}$') { throw 'Enter an exact local service name, without wildcards.' }
+            if ($value) {
+                $names = @($value -split ';' | ForEach-Object { $_.Trim() })
+                if ($names.Count -gt 10) { throw [ArgumentException]::new('Choose up to 10 service names.') }
+                $seen = @{}
+                foreach ($name in $names) {
+                    if (!$name -or $name -notmatch '^[\w .@$()-]{1,128}$') {
+                        throw [ArgumentException]::new('Enter exact local service names separated by semicolons, without wildcards.')
+                    }
+                    if ($seen.ContainsKey($name)) { throw [ArgumentException]::new('Enter each service name only once.') }
+                    $seen[$name] = $true
+                }
+                $value = $names -join '; '
+            }
+        }
+        elseif ($key -eq 'WatchDrive') {
+            $value = ([string] $value).Trim().ToUpperInvariant()
+            if ($value -and $value -notmatch '^[A-Z]:$') { throw [ArgumentException]::new('Enter a drive letter such as D: or leave blank for the system drive.') }
         }
         elseif ($key -eq 'Theme') {
-            if (!$palettes.ContainsKey($value)) { throw 'Choose a theme from the list.' }
+            if ($value -isnot [string] -or !$palettes.ContainsKey($value)) { throw [ArgumentException]::new('Choose a theme from the list.') }
         }
-        elseif ($value -isnot [bool]) { throw "Invalid setting for $key." }
+        elseif ($value -isnot [bool]) { throw [ArgumentException]::new("Invalid setting for $key.") }
         $result[$key] = $value
     }
+    if ($result.DiskUnit -eq 'Percent' -and ($result.DiskFree -lt 1 -or $result.DiskFree -gt 99 -or $result.DiskFree -ne [math]::Floor($result.DiskFree))) {
+        throw [ArgumentException]::new('For percent, enter a whole number from 1 to 99.')
+    }
+    if ($result.DiskUnit -eq 'GB' -and ($result.DiskFree -lt 0.01 -or $result.DiskFree -gt 1000000)) {
+        throw [ArgumentException]::new('For GB, enter a number from 0.01 to 1,000,000.')
+    }
     if (!$result.ShowCPU -and !$result.ShowGPU -and !$result.ShowMemory -and !$result.ShowDrive) {
-        throw 'Keep at least one overview widget visible.'
+        throw [ArgumentException]::new('Keep at least one overview widget visible.')
     }
     return $result
 }
@@ -68,8 +111,16 @@ function Read-Preferences {
     $state.SettingsPath = Join-Path $state.DataPath 'preferences.json'
     $state.Settings = ConvertTo-Preferences $defaultSettings
     if (!$SelfTest -and [IO.File]::Exists($state.SettingsPath)) {
-        try { $state.Settings = ConvertTo-Preferences ([IO.File]::ReadAllText($state.SettingsPath) | ConvertFrom-Json) }
-        catch { $state.StartupNotice = "Using the default settings. $($_.Exception.Message)" }
+        try {
+            ## A settings file should be small; reject unusually large or
+            ## malformed files before loading them into the UI process.
+            if (([IO.FileInfo] $state.SettingsPath).Length -gt 64KB) { throw 'Settings file exceeds the size limit.' }
+            $state.Settings = ConvertTo-Preferences ([IO.File]::ReadAllText($state.SettingsPath) | ConvertFrom-Json)
+        }
+        catch {
+            Write-PulseError -Category Startup -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+            $state.StartupNotice = 'Using default settings because the saved settings could not be read.'
+        }
     }
 }
 
@@ -123,14 +174,19 @@ function Initialize-Preferences {
             Opacity = 'Window opacity (55-100%)'; ExtraSensors = 'Query optional GPU and thermal sensors'
             Retain = 'Save numeric history and alert log locally'; TrayMinimize = 'Hide in the tray when minimized'
         }
+        'Disk space alerts' = [ordered] @{
+            WatchDrive = 'Drive to watch (e.g. D:, blank = system drive)'
+            DiskUnit = 'Threshold unit'
+            DiskFree = 'Alert at or below (Percent: 1-99; GB: 0.01-1,000,000)'
+        }
         'Overview widgets' = [ordered] @{
             ShowCPU = 'Processor'; ShowMemory = 'Memory'; ShowGPU = 'Graphics'; ShowDrive = 'System drive'
         }
         'Alerts' = [ordered] @{
             CpuLimit = 'CPU at or above (%)'; CpuSeconds = 'Sustained CPU time (seconds)'
-            MemoryLimit = 'Memory at or above (%)'; DiskFree = 'Drive space at or below (% free)'
+            MemoryLimit = 'Memory at or above (%)'
             GpuLimit = 'GPU temperature at or above (C)'; CrashLimit = 'Crashes per app in 10 minutes'
-            Service = 'Watch service name (optional)'; Notify = 'Desktop notifications'
+            Service = 'Watch services (names separated by ;)'; Notify = 'Desktop notifications'
             SecurityWatch = 'Watch firewall and failed sign-ins'; SignInLimit = 'Failed sign-ins in 10 min (1-100)'
         }
     }
@@ -148,9 +204,9 @@ function Initialize-Preferences {
         foreach ($key in $sections[$section].Keys) {
             $row = [Windows.Controls.DockPanel]::new()
             $row.Margin = '0,4,21,4'
-            if ($key -eq 'Theme') {
+            if ($key -in 'Theme', 'DiskUnit') {
                 $editor = [Windows.Controls.ComboBox]::new()
-                $editor.ItemsSource = @('Midnight','Cyberpunk','Matrix','Arctic')
+                $editor.ItemsSource = if ($key -eq 'Theme') { @('Midnight','Cyberpunk','Matrix','Arctic') } else { @('Percent','GB') }
                 $editor.Width = 113
             }
             elseif ($defaultSettings[$key] -is [bool]) {
@@ -163,7 +219,7 @@ function Initialize-Preferences {
                 $editor.BorderBrush = '#33455C'
                 $editor.Foreground = 'White'
                 $editor.CaretBrush = 'White'
-                $editor.Width = if ($key -eq 'Service') { 125 } else { 72 }
+                $editor.Width = if ($key -eq 'Service') { 150 } else { 72 }
             }
             $editor.Padding = '5,4'
             $editor.ToolTip = $sections[$section][$key]
@@ -176,11 +232,18 @@ function Initialize-Preferences {
             $grid.Children.Add($row) | Out-Null
             $state.Editors[$key] = $editor
         }
+        if ($section -eq 'Disk space alerts') {
+            $state.DriveTrend = New-Label 'Drive trend will appear after readings arrive.' 13 '#A6B7CE'
+            $state.DriveTrend.TextWrapping = 'Wrap'
+            $state.DriveTrend.Margin = '0,8,0,0'
+            [Windows.Controls.DockPanel]::SetDock($state.DriveTrend, 'Bottom')
+            $dock.Children.Add($state.DriveTrend) | Out-Null
+        }
         $dock.Children.Add($grid) | Out-Null
         $box.Child = $dock
         $body.Children.Add($box) | Out-Null
     }
-    $help = New-Label "Pulse saves one numeric reading per minute for up to 30 days of charts, plus the last 200 alerts. Disabling storage stops future writes. Existing files remain in $($state.DataPath). Gaming recordings are saved separately." 13 '#A6B7CE'
+    $help = New-Label "Pulse saves one numeric reading per minute for up to 30 days of charts, plus the last 200 alerts. Disabling storage stops future writes. Existing files remain in $($state.DataPath). Performance recordings are saved separately." 13 '#A6B7CE'
     $help.TextWrapping = 'Wrap'
     $help.Margin = '0,8,25,10'
     $body.Children.Add($help) | Out-Null
@@ -189,14 +252,30 @@ function Initialize-Preferences {
             $values = @{}
             foreach ($key in $state.Editors.Keys) {
                 $editor = $state.Editors[$key]
-                $values[$key] = if ($key -eq 'Theme') { $editor.SelectedItem }
+                $values[$key] = if ($key -in 'Theme', 'DiskUnit') { $editor.SelectedItem }
                     elseif ($editor -is [Windows.Controls.CheckBox]) { $editor.IsChecked }
                     else { $editor.Text }
             }
             $settings = ConvertTo-Preferences $values
             if (!$SelfTest) {
-                [IO.Directory]::CreateDirectory($state.DataPath) | Out-Null
-                [IO.File]::WriteAllText($state.SettingsPath, ($settings | ConvertTo-Json))
+                try {
+                    [IO.Directory]::CreateDirectory($state.DataPath) | Out-Null
+                    [IO.File]::WriteAllText($state.SettingsPath, ($settings | ConvertTo-Json))
+                }
+                catch {
+                    Write-PulseError -Category Operation -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+                    Show-Notice 'Settings could not be saved. Check access to the Pulse data folder.'
+                    return
+                }
+            }
+            ## A previous drive warning does not describe a new selection or
+            ## threshold. Wait for a matching fresh sample after a change.
+            if ($state.Settings.WatchDrive -ne $settings.WatchDrive -or
+                $state.Settings.DiskUnit -ne $settings.DiskUnit -or
+                $state.Settings.DiskFree -ne $settings.DiskFree) {
+                $state.OverviewDiskWarning = $null
+                if ($ui.DiskWarning) { $ui.DiskWarning.Visibility = 'Collapsed' }
+                if ($ui.DiskWarningText) { $ui.DiskWarningText.Text = '' }
             }
             $state.Settings = $settings
             $state.NextWatch = $state.NextSample = 0
@@ -206,14 +285,18 @@ function Initialize-Preferences {
             if ($state.Hud) { $state.Hud.Opacity = $state.Settings.Opacity / 100.0 }
             Show-Notice 'Settings applied. New thresholds take effect on the next reading.'
         }
-        catch { Show-Notice $_.Exception.Message }
+        catch [ArgumentException] { Show-Notice $_.Exception.Message }
+        catch {
+            Write-PulseError -Category Operation -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+            Show-Notice 'Settings could not be applied. Check the entered values and try again.'
+        }
     })
 }
 
 function Show-Preferences {
     foreach ($key in $state.Editors.Keys) {
         $editor = $state.Editors[$key]
-        if ($key -eq 'Theme') { $editor.SelectedItem = $state.Settings.Theme }
+        if ($key -in 'Theme', 'DiskUnit') { $editor.SelectedItem = $state.Settings[$key] }
         elseif ($editor -is [Windows.Controls.CheckBox]) { $editor.IsChecked = $state.Settings[$key] }
         else { $editor.Text = $state.Settings[$key] }
     }

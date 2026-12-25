@@ -219,6 +219,7 @@
                 </Grid.RowDefinitions>
                 <DockPanel>
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button x:Name="SupportSnapshot" Style="{StaticResource Link}" Content="Support snapshot" Margin="0,4,8,4" ToolTip="Preview and save a support report"/>
                         <Button x:Name="Learn" Style="{StaticResource Link}" Content="&lt;/&gt;   Show me the code" Margin="0,4,8,4"/>
                         <Button x:Name="HudButton" Style="{StaticResource WindowButton}" Content="&#xE8A7;" ToolTip="Floating monitor (Ctrl+M)" FontSize="15"/>
                         <Button x:Name="FullButton" Style="{StaticResource WindowButton}" Content="&#xE740;" ToolTip="Full screen (F11)" FontSize="15"/>
@@ -268,11 +269,17 @@
                     <Grid x:Name="Overview">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="1.13*"/>
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
-                        <UniformGrid x:Name="MetricCards" Columns="4" Rows="1" Margin="-7,0,-7,2"/>
-                        <Grid Grid.Row="1" Margin="0,13,0,0">
+                        <Border x:Name="DiskWarning" Grid.Row="0" Visibility="Collapsed" Background="#571C29"
+                                BorderBrush="#FF8295" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,10">
+                            <TextBlock x:Name="DiskWarningText" Foreground="#FFF0F2" FontWeight="SemiBold"
+                                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        </Border>
+                        <UniformGrid x:Name="MetricCards" Grid.Row="1" Columns="4" Rows="1" Margin="-7,0,-7,2"/>
+                        <Grid Grid.Row="2" Margin="0,13,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="1.82*"/>
                                 <ColumnDefinition Width="15"/>
@@ -308,7 +315,7 @@
                                 </DockPanel>
                             </Border>
                         </Grid>
-                        <Grid Grid.Row="2" Margin="0,15,0,0">
+                        <Grid Grid.Row="3" Margin="0,15,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="1.82*"/>
                                 <ColumnDefinition Width="15"/>

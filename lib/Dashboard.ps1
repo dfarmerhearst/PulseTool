@@ -2,8 +2,13 @@
 ## and shapes in place. All WPF controls belong to the main UI thread.
 
 function Import-Layout {
-    param ([string] $Name)
+    param (
+        [Parameter(Mandatory)]
+        [ValidateSet('Shell', 'Metric', 'Plot', 'Gaming', 'Learn', 'Maintenance', 'Connectivity', 'Support')]
+        [string] $Name
+    )
 
+    ## Layouts are part of the installation; callers cannot supply a path.
     [xml] $markup = Get-Content -LiteralPath (Join-Path $appRoot "ui\$Name.xaml") -Raw
     $reader = [System.Xml.XmlNodeReader]::new($markup)
     try { [Windows.Markup.XamlReader]::Load($reader) }
@@ -208,6 +213,9 @@ function Update-Charts {
     if ($state.View -eq 'Archive') { Update-ArchiveView; return }
     if ($state.View -eq 'Sensors') { Update-SensorView; return }
     if ($state.View -eq 'Gaming') { Resize-Gaming; return }
+    ## Only these pages use the shared performance history below. Other
+    ## views redraw independently and do not need a filtered copy.
+    if ($state.View -notin 'Overview', 'Performance') { return }
     if ($state.History.Count -eq 0) { return }
 
     $last = $state.History[-1]

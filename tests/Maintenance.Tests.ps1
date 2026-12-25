@@ -91,6 +91,16 @@
         Assert-Refusal { Start-MaintenanceWork 'Recycle' -Selection $row -Confirmed }
         Assert-Refusal { Start-MaintenanceWork 'Create' -Confirmed }
         Assert-Refusal { Start-MaintenanceWork 'Verify' -Confirmed }
+        Assert-Refusal { Start-MaintenanceWork 'Unknown' }
+
+        ## Provider errors can contain private paths. A failed worker must
+        ## report the problem without copying those details to the UI.
+        $privateFolder = Join-Path $testFolder.FullName 'private-missing-folder'
+        Start-MaintenanceWork 'Map' $privateFolder
+        Wait-MaintenanceTest
+        if ($m.Status.Text -notmatch 'Could not inspect the folder' -or $m.Status.Text.Contains($privateFolder)) {
+            throw 'Failed scan did not show a safe and useful message.'
+        }
 
         Set-MaintenanceMode 'Verify'
         Show-MaintenanceReport ([pscustomobject] @{ Summary = 'Fixture'; Text = 'Verification output' })

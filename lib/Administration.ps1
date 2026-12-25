@@ -39,6 +39,64 @@ function Get-DriverChanges {
     }
 }
 
+## These checks observe the local machine. They do not contact a test host,
+## start services or change Windows settings. Each result is independently
+## unavailable when Windows cannot supply it.
+function Get-ReadinessConnectivity {
+    $manager = $null
+    try {
+        $managerType = [type]::GetTypeFromCLSID([guid] 'DCB00C01-570F-4A9B-8D69-199FDBA5723B')
+        $manager = [Activator]::CreateInstance($managerType)
+        if ($manager.IsConnectedToInternet) { return 'Internet' }
+        if ($manager.IsConnected) { return 'Local' }
+        return 'Offline'
+    }
+    catch { return 'Unavailable' }
+    finally {
+        if ($manager -and [Runtime.InteropServices.Marshal]::IsComObject($manager)) {
+            [void] [Runtime.InteropServices.Marshal]::ReleaseComObject($manager)
+        }
+    }
+}
+
+function Get-ReadinessService {
+    param ([string] $Name)
+
+    $service = $null
+    try {
+        $service = [System.ServiceProcess.ServiceController]::new($Name)
+        $service.Refresh()
+        return [string] $service.Status
+    }
+    catch { return 'Unavailable' }
+    finally { if ($service) { $service.Dispose() } }
+}
+
+function Get-ReadinessRestart {
+    $parents = @(
+        @{ Path = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing'; Marker = 'RebootPending' },
+        @{ Path = 'SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update'; Marker = 'RebootRequired' }
+    )
+    $unknown = $false
+    foreach ($entry in $parents) {
+        $parent = $null
+        $marker = $null
+        try {
+            $parent = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($entry.Path, $false)
+            if (!$parent) { $unknown = $true; continue }
+            $marker = $parent.OpenSubKey($entry.Marker, $false)
+            if ($marker) { return 'Pending' }
+        }
+        catch { $unknown = $true }
+        finally {
+            if ($marker) { $marker.Dispose() }
+            if ($parent) { $parent.Dispose() }
+        }
+    }
+    if ($unknown) { return 'Unavailable' }
+    return 'None found'
+}
+
 function Get-HealthRows {
     param ($Reading, $Settings)
 
@@ -58,7 +116,6 @@ function Get-HealthRows {
     $checks = @(
         @('Processor','CpuPercent', $Settings.CpuLimit, '%','Processes','Sort processes and review busy applications.'),
         @('Physical memory','MemoryPercent', $Settings.MemoryLimit, '%','Processes','Review the largest working sets.'),
-        @('System drive','SystemDrivePercent', (100 - $Settings.DiskFree), '% used','Maintenance','Inspect space use before choosing files to recycle.'),
         @('GPU temperature','GpuTemp', $Settings.GpuLimit, ' C','Sensors','Inspect temperature, fan and load together.')
     )
     foreach ($check in $checks) {
@@ -68,6 +125,31 @@ function Get-HealthRows {
         $finding = if ($null -eq $value) { 'No reading yet' } else { "$value$($check[3])  /  threshold $($check[2])$($check[3])" }
         New-Check $check[0] $status $finding $check[5] $check[4]
     }
+
+    ## Only use a watched-drive sample that matches the current setting. A
+    ## pending worker may still return a reading for the previous selection.
+    $driveName = if ($Settings.WatchDrive) { $Settings.WatchDrive } else { $env:SystemDrive }
+    $diskUnit = if ($Settings.DiskUnit -eq 'GB') { 'GB' } else { 'Percent' }
+    $free = $null
+    if ($Reading.WatchDrive -and $Reading.WatchDrive -eq $driveName) {
+        $free = if ($diskUnit -eq 'GB') { $Reading.WatchDriveFreeGB } else { $Reading.WatchDriveFreePercent }
+    }
+    elseif (!$Settings.WatchDrive -and !$Reading.WatchDrive) {
+        ## Older samples can lack watched-drive fields. They describe only
+        ## the system drive and must not be reused for a selected drive.
+        if ($diskUnit -eq 'GB' -and $null -ne $Reading.SystemDriveTotalGB -and $null -ne $Reading.SystemDriveUsedGB) {
+            $free = [math]::Round($Reading.SystemDriveTotalGB - $Reading.SystemDriveUsedGB, 2)
+        }
+        elseif ($diskUnit -eq 'Percent' -and $null -ne $Reading.SystemDrivePercent) {
+            $free = [math]::Round(100 - $Reading.SystemDrivePercent, 1)
+        }
+    }
+    $diskStatus = if ($null -eq $free) { 'Unavailable' } elseif ($free -le $Settings.DiskFree) { 'Review' } else { 'OK' }
+    $diskLabel = if ($Settings.WatchDrive) { 'Watched drive' } else { 'System drive' }
+    $unitLabel = if ($diskUnit -eq 'GB') { 'GB' } else { '%' }
+    $diskFinding = if ($null -eq $free) { "$driveName free space unavailable" }
+                   else { "$driveName  /  $free$unitLabel free  /  threshold $($Settings.DiskFree)$unitLabel" }
+    New-Check $diskLabel $diskStatus $diskFinding 'Inspect space use before choosing files to recycle.' 'Maintenance'
 
     foreach ($row in (Get-InventorySecurity)) {
         $result = switch ($row.Status) {
@@ -85,18 +167,39 @@ function Get-HealthRows {
     }
     catch { New-Check 'Disk health' 'Unavailable' 'No physical disk data' 'Inspect local drives in Storage.' 'Storage' }
 
-    $reboot = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
-              (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
-    if ($reboot) {
-        New-Check 'Windows servicing' 'Review' 'A restart marker is present' 'Check Windows Update and schedule a restart when ready.' 'Updates'
+    switch (Get-ReadinessRestart) {
+        'Pending' { New-Check 'Windows servicing' 'Review' 'A restart marker is present' 'Check Windows Update and schedule a restart when ready.' 'Updates' }
+        'None found' { New-Check 'Windows servicing' 'OK' 'No servicing restart marker found' 'Other software can still require a restart.' 'Updates' }
+        default { New-Check 'Windows servicing' 'Unavailable' 'Restart markers could not all be read' 'Check Windows Update for restart status.' 'Updates' }
+    }
+
+    switch (Get-ReadinessConnectivity) {
+        'Internet' { New-Check 'Network readiness' 'OK' 'Windows reports internet access' 'Use Connectivity to check a specific destination.' 'Connectivity' }
+        'Local' { New-Check 'Network readiness' 'Review' 'Windows reports local access only' 'Use Connectivity to check a specific destination.' 'Connectivity' }
+        'Offline' { New-Check 'Network readiness' 'Review' 'Windows reports no network connection' 'Check the adapter and network connection.' 'Connectivity' }
+        default { New-Check 'Network readiness' 'Unavailable' 'Windows network status unavailable' 'Check Network settings.' 'Network' }
+    }
+
+    if ($Settings.Service) {
+        foreach ($serviceName in @($Settings.Service -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+            $serviceStatus = Get-ReadinessService $serviceName
+            $status = if ($serviceStatus -eq 'Running') { 'OK' } elseif ($serviceStatus -eq 'Unavailable') { 'Unavailable' } else { 'Review' }
+            New-Check 'Watched service' $status "$serviceName  /  $serviceStatus" 'Review the service status in Services. Watched names are set in Settings.' 'Services'
+        }
     }
     else {
-        New-Check 'Windows servicing' 'OK' 'No servicing restart marker found' 'Check Windows Update for pending updates.' 'Updates'
+        New-Check 'Watched service' 'Unavailable' 'No service configured' 'Enter an optional service name in Settings.' 'Settings'
     }
 }
 
 function Get-AdminRows {
-    param ($View, $Reading, $Settings)
+    param (
+        [Parameter(Mandatory)]
+        [ValidateSet('Health', 'USB', 'Drivers', 'Users', 'Groups', 'Features', 'Jobs', 'DriveHealth')]
+        [string] $View,
+        $Reading,
+        $Settings
+    )
 
     switch ($View) {
         'Health' {
@@ -176,17 +279,12 @@ function Get-WatchSnapshot {
     ## Recheck only local status. A failure to query a source is different
     ## from a complete list containing zero devices, services or crashes.
     $devices = $null
-    $serviceState = $null
+    $serviceStates = @()
     $failures = @()
     $crashStatus = 'Available'
     try { $devices = @(Get-UsbInventory) } catch { $devices = $null }
-    if ($ServiceName) {
-        try {
-            $service = [System.ServiceProcess.ServiceController]::new($ServiceName)
-            $serviceState = [string] $service.Status
-        }
-        catch { $serviceState = 'Unavailable' }
-        finally { if ($service) { $service.Dispose() } }
+    foreach ($name in @($ServiceName -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+        $serviceStates += [pscustomobject] @{ Name = $name; Status = Get-ReadinessService $name }
     }
     try {
         $filter = @{ LogName = 'Application'; Id = 1000; ProviderName = 'Application Error'; StartTime = (Get-Date).AddMinutes(-10) }
@@ -223,7 +321,8 @@ function Get-WatchSnapshot {
     }
     [pscustomobject] @{
         Service = $ServiceName
-        ServiceState = $serviceState
+        Services = $serviceStates
+        Connectivity = Get-ReadinessConnectivity
         Devices = $devices
         Crashes = $failures
         CrashStatus = $crashStatus

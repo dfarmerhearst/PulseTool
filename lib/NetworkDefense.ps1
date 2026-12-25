@@ -388,13 +388,20 @@ function Initialize-Connectivity {
         Started      = $false
         Mode         = 'Idle'
         TraceBusy    = $false
+        NeighborBusy = $false
     }
     $state.Connectivity = $page
 
     $names = @('AppHistory', 'AppRates', 'Access', 'AccessDot', 'Timeline', 'TimelineHint',
                'Adapter', 'Down', 'Up', 'SampleTime', 'Previous', 'Next', 'Position', 'Bandwidth',
-               'Monitor', 'Resolve', 'Trace', 'Neighbors', 'Target', 'Hint', 'Diagnostic', 'Latency', 'EmptyLatency')
+               'Monitor', 'Resolve', 'Trace', 'Neighbors', 'Target', 'Hint', 'Diagnostic', 'Latency', 'EmptyLatency',
+               'SavedTargets', 'SaveTarget', 'RemoveTarget')
     foreach ($key in $names) { $page[$key] = $layout.FindName($key) }
+
+    if (!$SelfTest) {
+        try { foreach ($target in @(Read-SavedTargets $state.DataPath)) { [void] $page.SavedTargets.Items.Add($target) } }
+        catch { Set-DiagnosticText 'Saved destinations could not be read. You can enter a host manually.' }
+    }
 
     ## Each of the 120 slots represents one five-second observation.
     for ($i = 0; $i -lt 120; $i++) {
@@ -423,6 +430,38 @@ function Initialize-Connectivity {
     })
     $page.Trace.Add_Click({ Start-TraceRoute })
     $page.Neighbors.Add_Click({ Show-LocalNeighbors })
+    $page.SavedTargets.Add_SelectionChanged({
+        if ($state.Connectivity.SavedTargets.SelectedItem) {
+            $state.Connectivity.Target.Text = [string] $state.Connectivity.SavedTargets.SelectedItem
+        }
+    })
+    $page.SaveTarget.Add_Click({ Update-SavedDestination 'Save' })
+    $page.RemoveTarget.Add_Click({ Update-SavedDestination 'Remove' })
+}
+
+function Update-SavedDestination {
+    param ([ValidateSet('Save', 'Remove')] [string] $Action)
+    $page = $state.Connectivity
+    try {
+        if ($SelfTest) { throw 'Saving destinations is unavailable in self-test mode.' }
+        $targets = @($page.SavedTargets.Items | ForEach-Object { [string] $_ })
+        if ($Action -eq 'Save') {
+            $destination = (Get-ConnectionTarget $page.Target.Text).Name
+            if ($destination -notin $targets) { $targets += $destination }
+        }
+        else {
+            $selected = [string] $page.SavedTargets.SelectedItem
+            if (!$selected) { throw 'Select a saved destination to remove.' }
+            $targets = @($targets | Where-Object { $_ -ne $selected })
+        }
+        if ($targets.Count -gt 10) { throw 'Save at most 10 destinations.' }
+        Save-SavedTargets $state.DataPath $targets
+        $page.SavedTargets.Items.Clear()
+        foreach ($target in $targets) { [void] $page.SavedTargets.Items.Add($target) }
+        Set-DiagnosticText 'Saved destinations updated. Select one to check it.'
+    }
+    catch [System.ArgumentException] { Set-DiagnosticText 'Enter one valid host or IP address.' }
+    catch { Set-DiagnosticText 'Could not update saved destinations. Check the entry and Pulse data folder.' }
 }
 
 function Step-Adapter {
@@ -560,36 +599,52 @@ function Set-DiagnosticText {
     $state.Connectivity.Diagnostic.ToolTip = $Message
 }
 
+function Get-LocalNeighborRows {
+    ## The worker reads the existing cache. No network scan is performed.
+    Get-NetNeighbor -ErrorAction Stop |
+        Where-Object { $_.LinkLayerAddress -and $_.State -notin 'Incomplete', 'Unreachable' } |
+        Sort-Object InterfaceAlias, IPAddress |
+        Select-Object InterfaceAlias, IPAddress, LinkLayerAddress, State
+}
+
 function Show-LocalNeighbors {
-    ## Read the cache Windows already maintains. This does not send traffic,
-    ## enumerate an address range, or query the computers listed here.
+    $page = $state.Connectivity
+    if ($page.NeighborBusy -or $page.TraceBusy -or $page.Mode -ne 'Idle' -or $state.Paused -or $state.View -ne 'Connectivity') { return }
     try {
-        $rows = @(Get-NetNeighbor -ErrorAction Stop |
-            Where-Object { $_.LinkLayerAddress -and $_.State -notin 'Incomplete', 'Unreachable' } |
-            Sort-Object InterfaceAlias, IPAddress)
-        if (!$rows.Count) {
-            Set-DiagnosticText 'Windows has no usable local neighbor-cache entries right now.'
-            return
-        }
-        $limit = 30
-        $lines = @('Windows local neighbor cache  /  IP address  /  hardware address  /  state')
-        foreach ($row in ($rows | Select-Object -First $limit)) {
-            $lines += ('{0}  /  {1}  /  {2}  /  {3}' -f $row.InterfaceAlias, $row.IPAddress, $row.LinkLayerAddress, $row.State)
-        }
-        if ($rows.Count -gt $limit) { $lines += "Showing $limit of $($rows.Count) cached entries." }
-        Set-DiagnosticText ($lines -join "`r`n")
+        $page.NeighborBusy = $true
+        Set-DiagnosticText 'Reading the local neighbor cache...'
+        Start-Work 'Neighbors' $neighborScript @($appRoot) 'Connectivity'
     }
     catch {
-        Set-DiagnosticText 'Windows could not read the local neighbor cache. Check this PC''s network permissions and try again.'
+        $page.NeighborBusy = $false
+        Set-DiagnosticText 'Windows could not start the local neighbor query.'
     }
+}
+
+function Complete-LocalNeighbors {
+    param ([object[]] $Rows)
+
+    $state.Connectivity.NeighborBusy = $false
+    if (!$Rows.Count) {
+        Set-DiagnosticText 'Windows has no usable local neighbor-cache entries right now.'
+        return
+    }
+    $limit = 30
+    $lines = @('Windows local neighbor cache  /  IP address  /  hardware address  /  state')
+    foreach ($row in ($Rows | Select-Object -First $limit)) {
+        $lines += ('{0}  /  {1}  /  {2}  /  {3}' -f $row.InterfaceAlias, $row.IPAddress, $row.LinkLayerAddress, $row.State)
+    }
+    if ($Rows.Count -gt $limit) { $lines += "Showing $limit of $($Rows.Count) cached entries." }
+    Set-DiagnosticText ($lines -join "`r`n")
 }
 
 function Start-TraceRoute {
     $page = $state.Connectivity
-    if ($page.TraceBusy -or $state.View -ne 'Connectivity' -or $state.Paused) { return }
+    if ($page.TraceBusy -or $page.NeighborBusy -or $page.Mode -ne 'Idle' -or $state.View -ne 'Connectivity' -or $state.Paused) { return }
+    try { $destination = Get-ConnectionTarget $page.Target.Text }
+    catch { Set-DiagnosticText 'Enter one DNS name or unicast IP address without a URL, port or range.'; return }
+    if ($SelfTest) { Set-DiagnosticText 'Network requests are off in self-test mode.'; return }
     try {
-        $destination = Get-ConnectionTarget $page.Target.Text
-        if ($SelfTest) { throw 'Network requests are off in self-test mode.' }
         $page.TraceBusy = $true
         $page.Trace.IsEnabled = $false
         Set-DiagnosticText "Tracing one route to $($destination.Name) (up to 12 hops)..."
@@ -597,7 +652,7 @@ function Start-TraceRoute {
     }
     catch {
         $page.TraceBusy = $false
-        Set-DiagnosticText $_.Exception.GetBaseException().Message
+        Set-DiagnosticText 'Windows could not start the trace. Try again.'
     }
 }
 
@@ -632,12 +687,12 @@ function Start-ConnectionTest {
     param ([ValidateSet('DNS', 'Ping')] [string] $Mode)
 
     $page = $state.Connectivity
-    if ($page.Mode -ne 'Idle' -or $state.View -ne 'Connectivity') { return }
+    if ($page.Mode -ne 'Idle' -or $page.NeighborBusy -or $page.TraceBusy -or $state.View -ne 'Connectivity') { return }
+    try { $destination = Get-ConnectionTarget $page.Target.Text }
+    catch { Stop-ConnectionTest 'Enter one DNS name or unicast IP address without a URL, port or range.'; return }
+    if ($Mode -eq 'DNS' -and $destination.Address) { Stop-ConnectionTest 'Resolve DNS expects a name. Start ping accepts an address.'; return }
+    if ($SelfTest) { Stop-ConnectionTest 'Network requests are off in self-test mode.'; return }
     try {
-        $destination = Get-ConnectionTarget $page.Target.Text
-        if ($Mode -eq 'DNS' -and $destination.Address) { throw 'Resolve DNS expects a name. Start ping accepts an address.' }
-        if ($SelfTest) { throw 'Network requests are off in self-test mode.' }
-
         $page.Mode = $Mode
         $page.Resolve.IsEnabled = $page.Target.IsEnabled = $false
         $page.Monitor.Content = 'Stop'
@@ -659,7 +714,7 @@ function Start-ConnectionTest {
         }
         else { Set-DiagnosticText "Testing $($page.Address)..." }
     }
-    catch { Stop-ConnectionTest $_.Exception.Message }
+    catch { Stop-ConnectionTest 'The connection test could not start. Check the destination and try again.' }
 }
 
 function Show-PingHistory {
@@ -731,7 +786,7 @@ function Update-ConnectionTest {
             $page.NextPing = $now + 3000
         }
     }
-    catch { Stop-ConnectionTest $_.Exception.GetBaseException().Message }
+    catch { Stop-ConnectionTest 'The connection test failed. Check the destination and try again.' }
 }
 
 function Show-Connectivity {
@@ -750,9 +805,11 @@ function Update-Connectivity {
     }
     if ($state.View -ne 'Connectivity') { return }
 
-    $page.Monitor.IsEnabled = $page.Resolve.IsEnabled = !$state.Paused -and !$page.TraceBusy
-    $page.Trace.IsEnabled = !$state.Paused -and !$page.TraceBusy -and $page.Mode -eq 'Idle'
-    $page.Neighbors.IsEnabled = !$state.Paused
+    $page.Monitor.IsEnabled = $page.Resolve.IsEnabled = !$state.Paused -and !$page.TraceBusy -and !$page.NeighborBusy
+    $page.Trace.IsEnabled = !$state.Paused -and !$page.TraceBusy -and !$page.NeighborBusy -and $page.Mode -eq 'Idle'
+    $page.Neighbors.IsEnabled = !$state.Paused -and !$page.TraceBusy -and !$page.NeighborBusy -and $page.Mode -eq 'Idle'
+    $page.SavedTargets.IsEnabled = $page.SaveTarget.IsEnabled = $page.RemoveTarget.IsEnabled =
+        !$state.Paused -and !$page.TraceBusy -and !$page.NeighborBusy -and $page.Mode -eq 'Idle'
     if ($page.Mode -ne 'Idle') { $page.Resolve.IsEnabled = $false }
     $timestamp = if ($state.History.Count) { $state.History[-1].Timestamp }
     if ($page.Redraw -or $page.LastReading -ne $timestamp) { Show-AdapterHistory }

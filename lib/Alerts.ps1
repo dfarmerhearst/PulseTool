@@ -9,6 +9,8 @@ function Initialize-Alerts {
     $state.NextWatch = 0
     if (!$SelfTest -and $state.Settings.Retain -and [IO.File]::Exists($state.AlertPath)) {
         try {
+            ## Do not deserialize an unexpectedly large or damaged local log.
+            if (([IO.FileInfo] $state.AlertPath).Length -gt 512KB) { throw 'Alert log exceeds the size limit.' }
             $saved = [IO.File]::ReadAllText($state.AlertPath) | ConvertFrom-Json
             foreach ($row in ($saved | Select-Object -First 200)) {
                 $state.Alerts.Add([pscustomobject] @{
@@ -17,7 +19,10 @@ function Initialize-Alerts {
                 })
             }
         }
-        catch { $state.StartupNotice = 'The previous alert log could not be read.' }
+        catch {
+            Write-PulseError -Category Startup -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+            $state.StartupNotice = 'The previous alert log could not be read.'
+        }
     }
 }
 
@@ -46,7 +51,45 @@ function Set-AlertState {
             $json = ConvertTo-Json -InputObject $state.Alerts.ToArray() -Depth 3
             [IO.File]::WriteAllText($state.AlertPath, $json)
         }
-        catch { Show-Notice 'The alert is in memory. The local log could not be saved.' }
+        catch {
+            Write-PulseError -Category History -Exception $_.Exception -Directory $state.DataPath -Disabled:$SelfTest
+            Show-Notice 'The alert is in memory. The local log could not be saved.'
+        }
+    }
+}
+
+## Keep the Overview warning tied to the exact drive and threshold that
+## produced it. Missing readings do not prove that low space has recovered.
+function Update-OverviewDiskWarning {
+    param ($Drive, $Free, $Unit, $Threshold, $Timestamp)
+
+    if (!$ui -or !$ui.DiskWarning -or !$ui.DiskWarningText) { return }
+    $signature = "$Drive|$Unit|$Threshold"
+    if ($state.OverviewDiskWarning -and $state.OverviewDiskWarning.Signature -ne $signature) {
+        $state.OverviewDiskWarning = $null
+    }
+    if ($null -ne $Free) {
+        if ($Free -le $Threshold) {
+            $when = if ($Timestamp -is [datetime]) { $Timestamp.ToString('yyyy-MM-dd HH:mm:ss') } else { 'time unavailable' }
+            $state.OverviewDiskWarning = @{
+                Signature = $signature
+                Detail = "Low disk space: drive $Drive has $Free$Unit free (alert at $Threshold$Unit or less)."
+                Time = $when
+            }
+        }
+        else { $state.OverviewDiskWarning = $null }
+    }
+    $warning = $state.OverviewDiskWarning
+    if ($warning) {
+        $ui.DiskWarningText.Text = if ($null -eq $Free) {
+            "$($warning.Detail) Last reading: $($warning.Time); current free space is unavailable."
+        }
+        else { "$($warning.Detail) Reading: $($warning.Time)." }
+        $ui.DiskWarning.Visibility = 'Visible'
+    }
+    else {
+        $ui.DiskWarningText.Text = ''
+        $ui.DiskWarning.Visibility = 'Collapsed'
     }
 }
 
@@ -76,9 +119,40 @@ function Update-Thresholds {
     if ($null -ne $Reading.MemoryPercent) {
         Set-AlertState 'Memory' 'Memory' ($Reading.MemoryPercent -ge $options.MemoryLimit) "Memory $($Reading.MemoryPercent)% used. Threshold $($options.MemoryLimit)%."
     }
-    if ($null -ne $Reading.SystemDrivePercent) {
-        $free = [math]::Round(100 - $Reading.SystemDrivePercent, 1)
-        Set-AlertState 'Disk' 'Storage' ($free -le $options.DiskFree) "System drive $free% free. Threshold $($options.DiskFree)%."
+    $driveName = if ($options.WatchDrive) { $options.WatchDrive } else { $env:SystemDrive }
+    $freePercent = $freeGB = $null
+    if ($Reading.WatchDrive -eq $driveName) {
+        $freePercent = $Reading.WatchDriveFreePercent
+        $freeGB = $Reading.WatchDriveFreeGB
+    }
+    elseif (!$Reading.WatchDrive -and !$options.WatchDrive) {
+        ## Compatibility with historical and simulated system-drive readings.
+        if ($null -ne $Reading.SystemDrivePercent) {
+            $freePercent = [math]::Round(100 - $Reading.SystemDrivePercent, 1)
+        }
+        if ($null -ne $Reading.SystemDriveTotalGB -and $null -ne $Reading.SystemDriveUsedGB) {
+            $freeGB = [math]::Max(0, [math]::Round($Reading.SystemDriveTotalGB - $Reading.SystemDriveUsedGB, 2))
+        }
+    }
+    $free = if ($options.DiskUnit -eq 'GB') { $freeGB } else { $freePercent }
+    $unit = if ($options.DiskUnit -eq 'GB') { ' GB' } else { '%' }
+    Update-OverviewDiskWarning $driveName $free $unit $options.DiskFree $Reading.Timestamp
+    if ($null -ne $free) {
+        Set-AlertState 'Disk' 'Storage' ($free -le $options.DiskFree) "Drive $driveName has $free$unit free. Threshold $($options.DiskFree)$unit."
+    }
+    if ($state.DriveTrend) {
+        $state.DriveTrend.Text = if ($null -eq $freePercent -and $null -eq $freeGB) {
+            "Drive $driveName is unavailable. Choose a ready, fixed local drive in Settings."
+        }
+        else {
+            $prior = @($state.History | Where-Object { $_.WatchDrive -eq $driveName -and $null -ne $_.WatchDriveFreeGB } | Select-Object -First 1)
+            $change = if ($prior.Count -and $null -ne $Reading.WatchDriveFreeGB -and $prior[0].Timestamp -lt $Reading.Timestamp) {
+                ' Change since {0:HH:mm}: {1:+0.00;-0.00;0.00} GB free.' -f $prior[0].Timestamp, ($Reading.WatchDriveFreeGB - $prior[0].WatchDriveFreeGB)
+            } else { ' Waiting for another reading to show change.' }
+            $gbText = if ($null -ne $freeGB) { "$freeGB GB" } else { 'GB unavailable' }
+            $percentText = if ($null -ne $freePercent) { "$freePercent%" } else { 'percentage unavailable' }
+            "Drive $driveName`: $gbText free ($percentText).$change"
+        }
     }
 }
 
@@ -100,10 +174,24 @@ function Update-Watches {
             Set-AlertState 'Firewall' 'Firewall policy' $disabled $text
         }
     }
+    ## Keep one alert per configured service, so one recovery never clears
+    ## another service's warning. Ignore results from an old configuration.
+    $configuredServices = @($state.Settings.Service -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $serviceKeys = @{}
+    foreach ($name in $configuredServices) { $serviceKeys['Service:' + $name] = $true }
+    foreach ($key in @($state.AlertFlags.Keys)) {
+        if ($key -like 'Service:*' -and !$serviceKeys.ContainsKey($key)) { $state.AlertFlags.Remove($key) }
+    }
     if ($Snapshot.Service -and $Snapshot.Service -eq $state.Settings.Service) {
-        $status = $Snapshot.ServiceState
-        if ($status -in 'Stopped','Running','Unavailable') {
-            Set-AlertState 'Service' 'Service watch' ($status -ne 'Running') "$($Snapshot.Service) is $status."
+        $serviceRows = if ($Snapshot.PSObject.Properties['Services']) { @($Snapshot.Services) }
+                       else { @([pscustomobject] @{ Name = $Snapshot.Service; Status = $Snapshot.ServiceState }) }
+        foreach ($serviceRow in $serviceRows) {
+            $key = 'Service:' + $serviceRow.Name
+            if (!$serviceKeys.ContainsKey($key)) { continue }
+            $status = $serviceRow.Status
+            if ($status -in 'Stopped','Running','Unavailable') {
+                Set-AlertState $key 'Service watch' ($status -ne 'Running') "$($serviceRow.Name) is $status."
+            }
         }
     }
     if ($Snapshot.CrashStatus -eq 'Available') {

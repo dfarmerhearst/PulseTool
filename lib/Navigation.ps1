@@ -5,7 +5,7 @@ $pages = [ordered] @{
     Health      = @('Health center',   0xE95E, 'Windows Security')
     Performance = @('Performance',     0xE9D9)
     Sensors     = @('Sensors',         0xE9CA)
-    Gaming      = @('Gaming',          0xE7FC)
+    Gaming      = @('Troubleshoot apps', 0xE7FC)
     Archive     = @('History',         0xE81C)
     Alerts      = @('Alerts',          0xEA8F, 'Alert settings')
     Processes   = @('Processes',       0xE9D2, 'Task Manager')
@@ -123,7 +123,7 @@ function Open-SystemTool {
         $info.UseShellExecute = $true
         [Diagnostics.Process]::Start($info) | Out-Null
     }
-    catch { Show-Notice "Cannot open $Name. $($_.Exception.Message)" }
+    catch { Show-Notice 'Cannot open this Windows tool. It may be unavailable on this computer.' }
 }
 
 function Update-Menu {

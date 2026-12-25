@@ -77,7 +77,7 @@ $pulseLessons = @{
             $counts.Sum
         })
 
-    Gaming = @('Summarize a gaming session',
+    Gaming = @('Summarize a performance session',
         'The at sign with parentheses builds an array. Measure-Object calculates a mean and a peak across the supplied values. These numbers are practice data, unrelated to the live charts.',
         'Gaming', 'Add-GamePoint', {
             ## Example GPU usage percentages from five samples.
@@ -505,5 +505,5 @@ function Show-Lesson {
         $dialog.Height = [math]::Min($dialog.Height, [Windows.SystemParameters]::WorkArea.Height - 20)
         $dialog.ShowDialog() | Out-Null
     }
-    catch { Show-Notice $_.Exception.Message }
+    catch { Show-Notice 'The lesson could not be opened. Check that the Pulse files are available.' }
 }
