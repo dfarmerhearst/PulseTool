@@ -1,6 +1,14 @@
 # PulseTool
 Pulse is a Windows dashboard for viewing system performance, local device information, and connectivity. Double-click **Start Pulse.cmd** to open it.
 
+## AI assistant
+
+Select **AI assistant** at the top of Pulse. To use the included local model, choose **Start selected model**. Once it has started, enter a question and choose **Ask model**. Pulse finds and selects the model automatically; **Find portable models** and **Refresh models** are available if you need to try again. You can preview current Pulse readings and choose whether to include them. The portable model runs on this computer and can use substantial CPU and memory, so start it when that will not interrupt work. Stop it in the assistant when finished; Pulse also stops its own model when Pulse closes.
+
+The model provides suggestions and does not run its answers as commands. Its answers can be wrong; review them before acting. The assistant has shortcuts to Pulse pages where you can choose available actions yourself. This local copy includes three portable models: Qwen2.5 1.5B, SmolLM2 1.7B, and Phi-3 Mini. The portable runtime loads one model at a time. To switch, select **Stop portable model**, choose another file in the portable model dropdown, and select **Start selected model**. Other compatible GGUF models can be placed in `ai/models`.
+
+To move this version to another compatible Windows x64 computer, copy the complete Pulse folder, including `ai/runtime` and `ai/models`. Those large files are excluded from Git and an ordinary GitHub clone does not contain them. See [ai/README.md](ai/README.md) for package sources and licenses.
+
 ## Workstation support
 
 - **Support snapshot** at the top of the window previews a report before saving it locally. Choose which sections to include and optionally add notes for IT; computer name, network details and recent error counts are optional. Review the file before sharing it. Use **Compare snapshots** there to save a local baseline and compare it with a later reading on the same computer. The baseline includes the computer name and configured service names.
@@ -40,7 +48,7 @@ powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File .\tests\Chart
 
 Pulse records selected startup, interface and background worker failures in `%LOCALAPPDATA%\PulseConsole\errors.log`. Each entry contains a UTC time, a general category and an approved framework exception type; other types are recorded as `OtherException`. It does not include exception messages, hostnames, paths or collected readings. Repeated entries are limited to one per category and exception type per minute. Once the log reaches 128 KiB, Pulse starts a new log. You can delete it when Pulse is closed. Self-test mode does not write this log, and an unavailable log file does not stop the app.
 
-The log inherits Windows permissions from its parent folder. Review those permissions if the computer or account is shared. Pulse uses Windows and .NET components installed on the computer; it does not download third-party packages. Keep Windows and its components updated through your organization's normal process.
+The log inherits Windows permissions from its parent folder. Review those permissions if the computer or account is shared. Pulse uses Windows and .NET components installed on the computer, plus the separately bundled local AI runtime and model described above. It does not automatically download packages. Keep Windows and its components updated through your organization's normal process.
 
 The launcher sets `RemoteSigned` for its PowerShell process. This can take precedence over stricter CurrentUser or LocalMachine settings; Group Policy takes precedence over it. `RemoteSigned` does not require locally created scripts to be signed, and execution policy is not a security boundary. For managed deployment, have IT assess code signing, application controls, and a location protected against unauthorized changes, particularly before running Pulse as administrator. See [Microsoft's execution policy documentation](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1).
 

@@ -219,6 +219,7 @@
                 </Grid.RowDefinitions>
                 <DockPanel>
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button x:Name="AssistantButton" Style="{StaticResource Link}" Content="AI assistant" Margin="0,4,8,4" ToolTip="Ask the local AI assistant"/>
                         <Button x:Name="SupportSnapshot" Style="{StaticResource Link}" Content="Support snapshot" Margin="0,4,8,4" ToolTip="Preview and save a support report"/>
                         <Button x:Name="Learn" Style="{StaticResource Link}" Content="&lt;/&gt;   Show me the code" Margin="0,4,8,4"/>
                         <Button x:Name="HudButton" Style="{StaticResource WindowButton}" Content="&#xE8A7;" ToolTip="Floating monitor (Ctrl+M)" FontSize="15"/>

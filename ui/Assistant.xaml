@@ -1,0 +1,62 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pulse | AI assistant" WindowStartupLocation="CenterOwner"
+        Width="900" Height="820" MinWidth="660" MinHeight="600" ShowInTaskbar="False"
+        Background="#0D1420" Foreground="#EEF4FF" FontFamily="Segoe UI" FontSize="14">
+    <Grid Margin="20,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock FontSize="23" FontWeight="SemiBold" Text="AI assistant"/>
+        <TextBlock Grid.Row="1" Margin="0,4,0,8" Foreground="#B3C5DB" TextWrapping="Wrap"
+                   Text="Choose and start a model in Pulse's ai folder. AI uses CPU and memory, so run it when it won't disrupt work."/>
+        <WrapPanel Grid.Row="2" Margin="0,0,0,5">
+            <Button x:Name="RefreshModels" Content="Refresh models" Padding="10,5" Margin="0,0,10,0"/>
+            <TextBlock Text="Refresh checks the running model." Foreground="#B3C5DB" VerticalAlignment="Center"/>
+        </WrapPanel>
+        <DockPanel Grid.Row="3" Margin="0,0,0,5">
+            <WrapPanel x:Name="PortablePanel" DockPanel.Dock="Top" Visibility="Collapsed" Margin="0,0,0,5">
+                <Button x:Name="FindPortable" Content="Find portable models" Padding="8,4" Margin="0,0,8,4"/>
+                <ComboBox x:Name="PortableFiles" Width="185" Margin="0,0,8,4" ToolTip="GGUF files placed in the Pulse ai/models folder"/>
+                <Button x:Name="StartPortable" Content="Start selected model" Padding="8,4" Margin="0,0,8,4"/>
+                <Button x:Name="StopPortable" Content="Stop portable model" Padding="8,4" Margin="0,0,8,4"/>
+            </WrapPanel>
+            <TextBlock DockPanel.Dock="Top" Foreground="#B3C5DB" TextWrapping="Wrap"
+                       Text="The ready model appears below after it starts. Pulse runs one model at a time."/>
+            <ListBox x:Name="Models" Height="68" SelectionMode="Single" DisplayMemberPath="Label" Background="#101B2B" Foreground="#EEF4FF"/>
+        </DockPanel>
+        <DockPanel Grid.Row="4" Margin="0,0,0,5">
+            <TextBlock DockPanel.Dock="Top" Foreground="#B3C5DB" Text="Your question"/>
+            <TextBox x:Name="Question" Height="65" MaxLength="4000" AcceptsReturn="True" TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto" Background="#101B2B" Foreground="#EEF4FF" Padding="6"/>
+        </DockPanel>
+        <WrapPanel Grid.Row="5" Margin="0,0,0,4">
+            <CheckBox x:Name="IncludeReadings" Content="Include the readings shown below" Foreground="#EEF4FF" VerticalAlignment="Center" Margin="0,0,12,0"/>
+            <Button x:Name="RefreshPreview" Content="Refresh preview" Padding="8,3"/>
+        </WrapPanel>
+        <TextBox x:Name="Preview" Grid.Row="6" Height="64" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto" Background="#101B2B" Foreground="#D8E6F7" Padding="6"/>
+        <DockPanel Grid.Row="7" Margin="0,8,0,5">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                <Button x:Name="Ask" Content="Ask model" Padding="10,5" Margin="0,0,8,0"/>
+                <Button x:Name="CancelRequest" Content="Stop request" Padding="10,5" IsEnabled="False"/>
+            </StackPanel>
+            <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#B3C5DB"
+                       Text="Questions and selected readings are sent only when you click Ask."/>
+        </DockPanel>
+        <TextBox x:Name="Answer" Grid.Row="8" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto" Background="#101B2B" Foreground="#E2EAF5" Padding="8"/>
+        <TextBlock Grid.Row="9" Margin="0,6,0,5" Foreground="#FFC478" TextWrapping="Wrap"
+                   Text="AI answers can be wrong. Review instructions with IT; Pulse never executes them. Use the pages below to choose and confirm actions yourself."/>
+        <WrapPanel Grid.Row="10">
+            <Button x:Name="Processes" Content="Processes" Padding="8,4" Margin="0,0,8,4"/>
+            <Button x:Name="Services" Content="Services" Padding="8,4" Margin="0,0,8,4"/>
+            <Button x:Name="Connectivity" Content="Connectivity" Padding="8,4" Margin="0,0,8,4"/>
+            <Button x:Name="Maintenance" Content="Maintenance" Padding="8,4" Margin="0,0,8,4"/>
+            <Button x:Name="Close" Content="Close" Padding="12,4" Margin="0,0,8,4" IsCancel="True"/>
+        </WrapPanel>
+    </Grid>
+</Window>

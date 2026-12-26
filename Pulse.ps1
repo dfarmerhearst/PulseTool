@@ -54,6 +54,8 @@ $appRoot = $PSScriptRoot
 . "$appRoot\lib\Comparison.ps1"
 . "$appRoot\lib\Maintenance.ps1"
 . "$appRoot\lib\Learn.ps1"
+. "$appRoot\lib\PortableAI.ps1"
+. "$appRoot\lib\Assistant.ps1"
 
 ## 2. Keep shared values together. A hashtable lets event handlers update
 ## one piece of the application without creating lots of global variables.
@@ -175,6 +177,7 @@ $window.Add_Closing({
 $ui.Dismiss.Add_Click({ $ui.Notice.Visibility = 'Collapsed' })
 $ui.Learn.Add_Click({ Show-Lesson $state.View })
 $ui.SupportSnapshot.Add_Click({ Show-SupportSnapshot })
+$ui.AssistantButton.Add_Click({ Show-PulseAssistant })
 $ui.ExpectedApps.Add_Click({ Show-ExpectedApps })
 $ui.HudButton.Add_Click({ Switch-Hud })
 $ui.FullButton.Add_Click({ Switch-FullScreen })
@@ -301,6 +304,9 @@ try {
 }
 finally {
     $timer.Stop()
+    if (!(Stop-PulseAssistantPortable) -and !$SelfTest) {
+        [void] [Windows.MessageBox]::Show('Pulse could not stop its local AI process. Close it in Task Manager if it is still running.', 'Pulse AI assistant', 'OK', 'Warning')
+    }
     if ($state.Hud) { $state.Hud.Close() }
     if ($state.Tray) {
         $state.Tray.Visible = $false
